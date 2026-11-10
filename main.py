@@ -6,7 +6,7 @@ def main():
     updater.check_and_update()
     try:
         import app
-        app.root.mainloop()
+        app.run_app()  # BURANI DƏYİŞDİK
     except Exception as e:
         print(f"GUI başladıla bilmədi: {e}")
 

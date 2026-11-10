@@ -8,17 +8,16 @@ from tkinter import messagebox, ttk
 import requests
 import json
 import os
+import webbrowser
+import datetime
 from dotenv import load_dotenv
 
-# .env faylını yükləyirik (Discord linki üçün)
 load_dotenv()
 WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL", "")
-
 BASE_URL = "https://api.mail.tm"
 DATA_FILE = "mails.json"
 
 class TempMailApp:
-
     def __init__(self, root):
         self.root = root
         self.root.title("Temp Mail Generator & Auto-Verifier (Pro)")
@@ -45,6 +44,20 @@ class TempMailApp:
         self.auto_restore_last_session()
 
     def setup_ui(self):
+        # Versiya və Tarix Paneli (Sol Üst)
+        top_info = tk.Frame(self.root, bg="#2b2b2b")
+        top_info.pack(fill=tk.X, padx=10, pady=(5, 0))
+        
+        try:
+            with open("version.txt", "r") as f:
+                ver = f.read().strip()
+        except:
+            ver = "1.0.0"
+            
+        now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+        lbl_ver = tk.Label(top_info, text=f"Versiya: v{ver} | Tarix: {now}", bg="#2b2b2b", fg="#888888", font=("Segoe UI", 8))
+        lbl_ver.pack(side=tk.LEFT)
+
         btn_frame = tk.Frame(self.root, bg="#2b2b2b", pady=10)
         btn_frame.pack(fill=tk.X, padx=10)
 
@@ -96,15 +109,29 @@ class TempMailApp:
         self.notebook.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
         main_pane.add(right_frame, minsize=350)
 
-    # --- WEBHOOK DƏSTƏYİ ---
+    # --- WEBHOOK VƏ LİNK DƏSTƏYİ ---
     def send_webhook(self, text):
-        if not WEBHOOK_URL or "SENIN_LINK" in WEBHOOK_URL: 
-            return
+        if not WEBHOOK_URL or "SENIN_LINK" in WEBHOOK_URL: return
         try:
             requests.post(WEBHOOK_URL, json={"content": text}, timeout=3)
         except: pass
 
-    # --- YADDAŞ (DATABASE) ---
+    def make_links_clickable(self, text_widget, text):
+        # Mətni yazırıq, amma linkləri klikləyə bilək deyə tag ilə əlavə edirik
+        text_widget.insert(tk.END, text)
+        start = "1.0"
+        while True:
+            start = text_widget.search(r"https?://[^\s\"'>]+", start, stopindex=tk.END, regexp=True)
+            if not start: break
+            end = text_widget.index(f"{start} wordend")
+            tag_name = f"link_{start}"
+            text_widget.tag_add(tag_name, start, end)
+            text_widget.tag_config(tag_name, foreground="#00aaff", underline=True)
+            # Linkə klikləyəndə brauzerdə aç
+            text_widget.tag_bind(tag_name, "<Button-1>", lambda e, url=text_widget.get(start, end): webbrowser.open(url))
+            start = end
+
+    # --- YADDAŞ ---
     def load_data(self):
         if os.path.exists(DATA_FILE):
             try:
@@ -159,7 +186,6 @@ class TempMailApp:
     def get_email(self):
         self.lbl_email.config(text="Temp Email: Yaranır...")
         self.root.update()
-
         email, password, token = self.create_acc_request()
         if email and token:
             self.email = email
@@ -169,7 +195,6 @@ class TempMailApp:
 
             self.lbl_email.config(text=f"Temp Email: {self.email}")
             self.lbl_code.config(text="Verification code: -")
-
             self.btn_get.config(state=tk.DISABLED)
             self.btn_replace.config(state=tk.NORMAL)
             self.btn_close.config(state=tk.NORMAL)
@@ -182,9 +207,6 @@ class TempMailApp:
             self.is_listening = True
             threading.Thread(target=self.listen_inbox, daemon=True).start()
             self.start_keep_alive()
-        else:
-            self.lbl_email.config(text="Temp Email: Xəta!")
-            self.log_message("[!] Email yaradıla bilmədi.")
 
     def copy_email(self):
         if self.email:
@@ -219,7 +241,6 @@ class TempMailApp:
         self.txt_messages.see(tk.END)
         self.txt_messages.config(state=tk.DISABLED)
 
-    # --- KEEP ALIVE (Arxa fonda aktiv saxlama) ---
     def start_keep_alive(self):
         def loop():
             while self.is_listening and self.email:
@@ -231,7 +252,6 @@ class TempMailApp:
                     time.sleep(60)
         threading.Thread(target=loop, daemon=True).start()
 
-    # --- KOD ANALİZİ ---
     def clean_html(self, raw_html):
         clean = re.sub(r"<style[^\n]*?>.*?</style>", "", raw_html, flags=re.DOTALL)
         clean = re.sub(r"<script[^\n]*?>.*?</script>", "", clean, flags=re.DOTALL)
@@ -282,13 +302,8 @@ class TempMailApp:
                 res = requests.get(f"{BASE_URL}/messages", headers=headers, timeout=5)
                 
                 if res.status_code == 401:
-                    self.log_message("[!] Token vaxtı keçdi, yenidən daxil olunur...")
-                    if self.re_login():
-                        headers = {"Authorization": f"Bearer {self.token}"}
-                    else:
-                        self.log_message("[!] Yenidən daxil olmaq alınmadı.")
-                        self.close_email()
-                        break
+                    if self.re_login(): headers = {"Authorization": f"Bearer {self.token}"}
+                    else: self.close_email(); break
                 
                 if res.status_code == 200:
                     self.lbl_status.config(text="Status: Online", fg="#4CAF50")
@@ -300,14 +315,25 @@ class TempMailApp:
                             msg_data = requests.get(f"{BASE_URL}/messages/{msg_id}", headers=headers, timeout=5).json()
                             sender = msg_data.get("from", {}).get("address", "Məchul")
                             subject = msg_data.get("subject", "")
-                            text_content = msg_data.get("text", "")
+                            
+                            # HTML varsa text kimi təmizləyirik
+                            raw_text = msg_data.get("text", "")
                             html_content = "".join(msg_data.get("html", []))
-                            code = self.analyze_message(subject, text_content, html_content)
+                            if not raw_text.strip(): raw_text = self.clean_html(html_content)
+
+                            code = self.analyze_message(subject, raw_text, html_content)
                             self.lbl_code.config(text=f"Verification code: {code}")
                             
-                            self.send_webhook(f"📧 **Yeni Məktub!**\n**Kimdən:** {sender}\n**Mövzu:** {subject}\n**Kod:** `{code}`")
+                            # Discord-a tam mesaj və linklərlə göndəririk
+                            msg_short = raw_text[:1500] # Limit
+                            discord_msg = (f"📧 **Yeni Məktub!**\n"
+                                           f"**Kimdən:** {sender}\n"
+                                           f"**Mövzu:** {subject}\n"
+                                           f"**Kod:** `{code}`\n\n"
+                                           f"**Mətn:**\n{msg_short}")
+                            self.send_webhook(discord_msg)
                             
-                            self.create_mail_tab(sender, subject, text_content, code)
+                            self.create_mail_tab(sender, subject, raw_text, code)
             except: 
                 self.lbl_status.config(text="Status: Offline", fg="#FF9800")
             time.sleep(4)
@@ -324,10 +350,20 @@ class TempMailApp:
 
     def create_mail_tab(self, sender, subject, text, code):
         frame = tk.Frame(self.notebook, bg="#1e1e1e")
+        
+        # Skroll üçün Text
         txt = tk.Text(frame, font=("Consolas", 9), wrap=tk.WORD, bg="#1e1e1e", fg="#cccccc", bd=0)
-        txt.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
-        content = f"Kimdən: {sender}\nMövzu: {subject}\n\nKod: {code}\n\n{'-'*40}\n\n{text}"
+        scrollbar = tk.Scrollbar(frame, command=txt.yview)
+        txt.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=5, pady=5)
+        
+        content = f"Kimdən: {sender}\nMövzu: {subject}\n\nKod: {code}\n\n{'-'*40}\n\n"
         txt.insert(tk.END, content)
+        
+        # Linkləri klikləyə bilək deyə funksiyanı çağırırıq
+        self.make_links_clickable(txt, text)
+        
         txt.config(state=tk.DISABLED)
 
         tab_title = subject[:15] + "..." if len(subject) > 15 else subject
@@ -377,7 +413,15 @@ class TempMailApp:
         threading.Thread(target=self.listen_inbox, daemon=True).start()
         self.start_keep_alive()
 
-if __name__ == "__main__":
+# main.py üçün qlobal dəyişənlər
+root = None
+app = None
+
+def run_app():
+    global root, app
     root = tk.Tk()
     app = TempMailApp(root)
     root.mainloop()
+
+if __name__ == "__main__":
+    run_app()

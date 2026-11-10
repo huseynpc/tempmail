@@ -1,45 +1,56 @@
 import os
 import sys
-import subprocess
 import requests
-from dotenv import load_dotenv
+import subprocess
+
+# .env faylını oxuyuruq
+GITHUB_REPO = "huseynpc/tempmail"
 
 def check_and_update():
-    load_dotenv()
-    repo = os.getenv("GITHUB_REPO")
-    current_version = os.getenv("CURRENT_VERSION", "1.0.0")
-    
-    if not repo:
-        return False
+    current_version = "1.0.0"
+    if os.path.exists("version.txt"):
+        with open("version.txt", "r") as f:
+            current_version = f.read().strip()
 
-    url = f"https://raw.githubusercontent.com/{repo}/main/version.txt"
-    
+    # GitHub Releases API-dən ən son versiyanı yoxlayırıq
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
     try:
         res = requests.get(url, timeout=5)
         if res.status_code == 200:
-            latest_version = res.text.strip()
-            if latest_version != current_version:
-                print(f"Yeni versiya tapıldı: {latest_version}. Güncəllənir...")
-                subprocess.run(["git", "pull"], check=True, cwd=os.path.dirname(os.path.abspath(__file__)))
+            data = res.json()
+            latest_version = data.get("tag_name", "").replace("v", "")
+            
+            if latest_version and latest_version != current_version:
+                print(f"Yeni versiya tapıldı: v{latest_version}. Endirilir...")
                 
-                env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
-                if os.path.exists(env_path):
-                    with open(env_path, "r") as f:
-                        lines = f.readlines()
-                    with open(env_path, "w") as f:
-                        for line in lines:
-                            if line.startswith("CURRENT_VERSION"):
-                                f.write(f"CURRENT_VERSION={latest_version}\n")
-                            else:
-                                f.write(line)
+                # Releases-dəki .exe faylını tapırıq
+                assets = data.get("assets", [])
+                exe_url = None
+                for asset in assets:
+                    if asset["name"].endswith(".exe"):
+                        exe_url = asset["browser_download_url"]
+                        break
                 
-                print("Güncəlləmə bitdi. Proqram yenidən başladılır...")
-                os.execv(sys.executable, ['python'] + sys.argv)
-                return True
+                if exe_url:
+                    # Yeni exe-ni endiririk
+                    r = requests.get(exe_url, timeout=30)
+                    with open("TempMailAgent_new.exe", "wb") as f:
+                        f.write(r.content)
+                    
+                    # Köməkçi bat faylını yaradırıq ki, exe-ni əvəz etsin
+                    with open("update.bat", "w") as f:
+                        f.write('@echo off\n')
+                        f.write('timeout /t 2 /nobreak >nul\n')
+                        f.write('taskkill /F /IM TempMailAgent.exe >nul 2>&1\n')
+                        f.write('move /Y TempMailAgent_new.exe TempMailAgent.exe\n')
+                        f.write('start TempMailAgent.exe\n')
+                        f.write('del "%~f0"\n')
+                    
+                    # Bat faylını işə salırıq
+                    subprocess.Popen(["update.bat"], shell=True)
+                    sys.exit() # Cari proqramı bağlayırıq ki, bat işləyə bilsin
     except Exception as e:
         print(f"Güncəlləmə xətası: {e}")
-    
-    return False
 
 if __name__ == "__main__":
     check_and_update()

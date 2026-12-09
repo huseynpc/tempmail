@@ -1,40 +1,20 @@
 {
-    "version": "3.2.7",
-    "branch": "development",
-    "exe_asset": "TempMailLauncher.exe",
-    "files": {
-        "app.py": {
-            "size": 23601
-        },
-        "main.py": {
-            "size": 100
-        },
-        "core/__init__.py": {
-            "size": 16
-        },
-        "core/models.py": {
-            "size": 526
-        },
-        "core/otp_extractor.py": {
-            "size": 3630
-        },
-        "core/storage.py": {
-            "size": 2244
-        },
-        "core/hardware_id.py": {
-            "size": 2680
-        },
-        "providers/__init__.py": {
-            "size": 21
-        },
-        "providers/base_provider.py": {
-            "size": 692
-        },
-        "providers/mail_tm/__init__.py": {
-            "size": 82
-        },
-        "providers/mail_tm/api.py": {
-            "size": 4152
-        }
-    }
+  "files": {
+    "app.py": "777cdc241feb8f1d04d7c68ee2d23ec9f32a21c9cfee8f73c30fab5bc0c115d9",
+    "core/__init__.py": "5d21070956458d55a1d0c8893c0da184747f5cd2fa96147a58c86d7389d4860c",
+    "core/hardware_id.py": "de6fab5bee1aeac3e3783e880e7f8cca85c423729c69115bea810ac369ad52ac",
+    "core/models.py": "4e872d23c36bdf44701d0a3a9becbef6b73e72e868fa22e619e18c6c8da5d001",
+    "core/otp_extractor.py": "11d93b52e36ee5a8136628a5ad3d97f59811cba92d3f6eed06603a849b5e1018",
+    "core/storage.py": "149991b73ec9dd1d6d76ccc887823bd1758d26ca01b3a9208e772c30c7860b36",
+    "main.py": "e1669b42ee91e6ed096c016ddfffc2cbbf0345e16a8727d8503876a53b5e51d9",
+    "providers/__init__.py": "2031cb426f7300249fdcc34a591fedb49b6a04f2f07d5eb7864f8e3e51b55cbf",
+    "providers/base_provider.py": "bf7f7a654baa4894dfb1d55d4e0b3c10c3cf84963da7761e390c0f0b62d4b6eb",
+    "providers/mail_tm/__init__.py": "528641b700e8088292f59c533ee30075e20d8987ad52cd279332db47c6f93e25",
+    "providers/mail_tm/api.py": "74422c198dec508369300f03a8d6ace464cc3d44b26c0d48bec1b95957da3cf1",
+    "updater/__init__.py": "250385bea804ae336ab57dbb4393b3ede83e23658d34ce075815e8e70058cd03",
+    "updater/manifest.py": "12c9c97cfed83889f355c8ea42eecd5740a83f26e6fd4991592f8027fff9deb4",
+    "updater/updater.py": "3d562b271a226fcdace040d7de4a6be319df46bba2a7227a08bcc25a8eef99e3",
+    "version.txt": "33bdaf9e2d6bcbde2e4e613e865e403f8fe21fc621078d34c30b0bdc7f68d903"
+  },
+  "version": "3.2.0"
 }

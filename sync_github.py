@@ -9,8 +9,8 @@ from urllib.parse import quote
 
 
 CONFIG_FILE = "sync_config.json"
-IGNORED_DIRS = {".git", "__pycache__", "dist", "build", ".venv", "venv", "env", ".update_tmp", ".update_backup"}
-IGNORED_FILES = {".env", "mails.json", "mails.json.tmp", "sync_config.json"}
+IGNORED_DIRS = {".git", "__pycache__", "dist", "build", ".venv", "venv", "env", ".update_tmp", ".update_backup", "app_code", "app_code.new", "app_code.bak"}
+IGNORED_FILES = {".env", "mails.json", "mails.json.tmp", "sync_config.json", "version.json", "launcher_log.txt", "bad_update.json"}
 IGNORED_EXTS = {".pyc", ".pyo", ".pyd", ".log", ".tmp", ".swp", ".spec", ".key", ".pem", ".old", ".new"}
 
 
@@ -104,6 +104,15 @@ def sync_to_github(custom_message: str = "") -> int:
     code, _, err = run_git(["rev-parse", "--is-inside-work-tree"], base_dir)
     if code != 0:
         print(f"[XƏTA] Bu qovluq Git repository deyil: {err}")
+        return 1
+
+    try:
+        from build_manifest import write_manifest
+
+        manifest_changed = write_manifest(base_dir)
+        print("[+] version.json yeniləndi (fayl hash-ları)." if manifest_changed else "[i] version.json dəyişməyib.")
+    except Exception as exc:
+        print(f"[XƏTA] version.json yaradıla bilmədi: {exc}")
         return 1
 
     ok, branch_msg = ensure_branch(base_dir, branch)

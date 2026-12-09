@@ -16,3 +16,8 @@ silent_log.txt
 *.new
 .update_tmp/
 .update_backup/
+app_code/
+app_code.new/
+app_code.bak/
+launcher_log.txt
+bad_update.json

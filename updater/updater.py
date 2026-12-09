@@ -31,6 +31,15 @@ def _write_err_log(work_dir: str, msg: str) -> None:
         pass
 
 
+def _clear_err_log(work_dir: str) -> None:
+    err_path = os.path.join(work_dir, "update_error.log")
+    if os.path.exists(err_path):
+        try:
+            os.remove(err_path)
+        except Exception:
+            pass
+
+
 def _read_local_version(work_dir: str) -> str:
     ver_path = os.path.join(work_dir, "version.txt")
     if os.path.exists(ver_path):
@@ -48,8 +57,11 @@ def _write_local_version(work_dir: str, version: str) -> None:
     if not version:
         return
     try:
-        with open(os.path.join(work_dir, "version.txt"), "w", encoding="utf-8") as f:
+        ver_path = os.path.join(work_dir, "version.txt")
+        tmp_ver = f"{ver_path}.tmp"
+        with open(tmp_ver, "w", encoding="utf-8") as f:
             f.write(version.strip() + "\n")
+        os.replace(tmp_ver, ver_path)
     except Exception:
         pass
 
@@ -177,7 +189,7 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
             ver_bytes = _fetch_github_content_bytes(repo, branch, "version.txt", work_dir)
             if ver_bytes:
                 remote_ver = ver_bytes.decode("utf-8", errors="replace").strip()
-                if remote_ver:
+                if remote_ver and remote_ver != local_ver:
                     _write_local_version(work_dir, remote_ver)
             return False
 
@@ -187,9 +199,6 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
         if not remote_version or not isinstance(files_map, dict):
             _write_err_log(work_dir, "Invalid version.json structure")
             return False
-
-        if not local_ver:
-            _write_local_version(work_dir, remote_version)
 
         tmp_dir = os.path.join(work_dir, ".update_tmp")
         backup_dir = os.path.join(work_dir, ".update_backup")
@@ -233,12 +242,14 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
             shutil.rmtree(backup_dir, ignore_errors=True)
             if applied_ok:
                 _write_local_version(work_dir, remote_version)
+                _clear_err_log(work_dir)
                 return True
             return False
 
         shutil.rmtree(tmp_dir, ignore_errors=True)
-        if not local_ver or local_ver != remote_version:
+        if local_ver != remote_version:
             _write_local_version(work_dir, remote_version)
+        _clear_err_log(work_dir)
         return False
     except Exception:
         _write_err_log(work_dir, traceback.format_exc())

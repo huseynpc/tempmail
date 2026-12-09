@@ -80,9 +80,12 @@ class TempMailApp:
             pass
 
     def _read_version(self) -> str:
+        exe_dir = os.path.dirname(
+            os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)
+        )
         candidates = [
+            os.path.join(exe_dir, "version.txt"),
             os.path.join(os.getcwd(), "version.txt"),
-            os.path.join(os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)), "version.txt"),
         ]
         for ver_path in candidates:
             if os.path.exists(ver_path):
@@ -93,7 +96,7 @@ class TempMailApp:
                             return val
                 except Exception:
                     pass
-        return "3.1.6"
+        return "3.1.8"
 
     def _build_ui(self) -> None:
         top_bar = tk.Frame(self.root, bg=PALETTE["bg_panel"], height=44)
@@ -104,9 +107,9 @@ class TempMailApp:
         now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
         tk.Label(
             top_bar,
-            text=f"TEMP MAIL  |  v{ver}  |  {now}",
+            text=f"TEMP MAIL PRO  |  v{ver}  |  {now}",
             bg=PALETTE["bg_panel"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["text_main"],
             font=("Segoe UI", 9, "bold"),
         ).pack(side=tk.LEFT, padx=14)
 
@@ -354,6 +357,7 @@ class TempMailApp:
             state=tk.DISABLED,
         )
         self.txt_log.pack(fill=tk.X, padx=6, pady=6)
+        self._log(f"[i] Versiya aktivdir: v{self._read_version()}")
 
     def _log(self, msg: str) -> None:
         def _write():

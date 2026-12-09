@@ -4,7 +4,7 @@ from typing import Dict, List
 
 
 FILES: Dict[str, str] = {
-    "version.txt": "3.1.6\n",
+    "version.txt": "3.1.8\n",
     "requirements.txt": "requests\ncertifi\n",
     ".gitignore": (
         ".env\n"
@@ -499,6 +499,15 @@ def _write_err_log(work_dir: str, msg: str) -> None:
         pass
 
 
+def _clear_err_log(work_dir: str) -> None:
+    err_path = os.path.join(work_dir, "update_error.log")
+    if os.path.exists(err_path):
+        try:
+            os.remove(err_path)
+        except Exception:
+            pass
+
+
 def _read_local_version(work_dir: str) -> str:
     ver_path = os.path.join(work_dir, "version.txt")
     if os.path.exists(ver_path):
@@ -516,8 +525,11 @@ def _write_local_version(work_dir: str, version: str) -> None:
     if not version:
         return
     try:
-        with open(os.path.join(work_dir, "version.txt"), "w", encoding="utf-8") as f:
+        ver_path = os.path.join(work_dir, "version.txt")
+        tmp_ver = f"{ver_path}.tmp"
+        with open(tmp_ver, "w", encoding="utf-8") as f:
             f.write(version.strip() + "\n")
+        os.replace(tmp_ver, ver_path)
     except Exception:
         pass
 
@@ -645,7 +657,7 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
             ver_bytes = _fetch_github_content_bytes(repo, branch, "version.txt", work_dir)
             if ver_bytes:
                 remote_ver = ver_bytes.decode("utf-8", errors="replace").strip()
-                if remote_ver:
+                if remote_ver and remote_ver != local_ver:
                     _write_local_version(work_dir, remote_ver)
             return False
 
@@ -655,9 +667,6 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
         if not remote_version or not isinstance(files_map, dict):
             _write_err_log(work_dir, "Invalid version.json structure")
             return False
-
-        if not local_ver:
-            _write_local_version(work_dir, remote_version)
 
         tmp_dir = os.path.join(work_dir, ".update_tmp")
         backup_dir = os.path.join(work_dir, ".update_backup")
@@ -701,12 +710,14 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
             shutil.rmtree(backup_dir, ignore_errors=True)
             if applied_ok:
                 _write_local_version(work_dir, remote_version)
+                _clear_err_log(work_dir)
                 return True
             return False
 
         shutil.rmtree(tmp_dir, ignore_errors=True)
-        if not local_ver or local_ver != remote_version:
+        if local_ver != remote_version:
             _write_local_version(work_dir, remote_version)
+        _clear_err_log(work_dir)
         return False
     except Exception:
         _write_err_log(work_dir, traceback.format_exc())
@@ -744,7 +755,7 @@ from updater.manifest import build_manifest_data
 def main() -> int:
     base_dir = os.path.dirname(os.path.abspath(__file__))
     ver_path = os.path.join(base_dir, "version.txt")
-    version = "3.1.6"
+    version = "3.1.8"
     if os.path.exists(ver_path):
         with open(ver_path, "r", encoding="utf-8") as f:
             v = f.read().strip()
@@ -895,9 +906,12 @@ class TempMailApp:
             pass
 
     def _read_version(self) -> str:
+        exe_dir = os.path.dirname(
+            os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)
+        )
         candidates = [
+            os.path.join(exe_dir, "version.txt"),
             os.path.join(os.getcwd(), "version.txt"),
-            os.path.join(os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)), "version.txt"),
         ]
         for ver_path in candidates:
             if os.path.exists(ver_path):
@@ -908,7 +922,7 @@ class TempMailApp:
                             return val
                 except Exception:
                     pass
-        return "3.1.6"
+        return "3.1.8"
 
     def _build_ui(self) -> None:
         top_bar = tk.Frame(self.root, bg=PALETTE["bg_panel"], height=44)
@@ -919,9 +933,9 @@ class TempMailApp:
         now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
         tk.Label(
             top_bar,
-            text=f"TEMP MAIL  |  v{ver}  |  {now}",
+            text=f"TEMP MAIL PRO  |  v{ver}  |  {now}",
             bg=PALETTE["bg_panel"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["text_main"],
             font=("Segoe UI", 9, "bold"),
         ).pack(side=tk.LEFT, padx=14)
 
@@ -1169,6 +1183,7 @@ class TempMailApp:
             state=tk.DISABLED,
         )
         self.txt_log.pack(fill=tk.X, padx=6, pady=6)
+        self._log(f"[i] Versiya aktivdir: v{self._read_version()}")
 
     def _log(self, msg: str) -> None:
         def _write():
@@ -1717,7 +1732,7 @@ def read_version_txt() -> str:
                     return val
         except Exception:
             pass
-    return "3.1.6"
+    return "3.1.8"
 
 
 def sync_env_file(version: str) -> None:

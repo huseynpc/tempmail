@@ -8,7 +8,7 @@ from updater.manifest import build_manifest_data
 def main() -> int:
     base_dir = os.path.dirname(os.path.abspath(__file__))
     ver_path = os.path.join(base_dir, "version.txt")
-    version = "3.1.6"
+    version = "3.1.8"
     if os.path.exists(ver_path):
         with open(ver_path, "r", encoding="utf-8") as f:
             v = f.read().strip()

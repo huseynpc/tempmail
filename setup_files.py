@@ -4,7 +4,7 @@ from typing import Dict, List
 
 
 FILES: Dict[str, str] = {
-    "version.txt": "3.1.8\n",
+    "version.txt": "3.1.9\n",
     "requirements.txt": "requests\ncertifi\n",
     ".gitignore": (
         ".env\n"
@@ -420,8 +420,7 @@ class MailTmProvider(MailProvider):
             return None
 ''',
     "updater/__init__.py": "# updater package\n",
-    "updater/manifest.py": r'''import hashlib
-import os
+    "updater/manifest.py": r'''import os
 from typing import Dict, List
 
 
@@ -440,24 +439,12 @@ MANAGED_FILES: List[str] = [
 ]
 
 
-def sha256_file(file_path: str) -> str:
-    h = hashlib.sha256()
-    with open(file_path, "rb") as f:
-        while True:
-            chunk = f.read(65536)
-            if not chunk:
-                break
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def build_manifest_data(base_dir: str, version: str, branch: str = "development") -> dict:
     entries: Dict[str, dict] = {}
     for rel_path in MANAGED_FILES:
         full_path = os.path.join(base_dir, rel_path)
         if os.path.isfile(full_path):
             entries[rel_path] = {
-                "sha256": sha256_file(full_path),
                 "size": os.path.getsize(full_path),
             }
     return {
@@ -476,7 +463,7 @@ import traceback
 from typing import Optional
 import requests
 
-from updater.manifest import sha256_file
+from updater.manifest import MANAGED_FILES
 
 
 DEFAULT_REPO = "huseynpc/tempmail"
@@ -568,7 +555,19 @@ def _safe_rel_path(base_dir: str, rel_path: str) -> Optional[str]:
     return norm
 
 
-def _backup_and_apply(base_dir: str, tmp_dir: str, backup_dir: str, staged_files: list[tuple[str, str]]) -> bool:
+def _validate_content(rel_path: str, content_bytes: bytes) -> bool:
+    if not content_bytes or len(content_bytes.strip()) == 0:
+        return False
+    if rel_path.endswith(".py"):
+        try:
+            source = content_bytes.decode("utf-8")
+            compile(source, rel_path, "exec")
+        except Exception:
+            return False
+    return True
+
+
+def _backup_and_apply(base_dir: str, backup_dir: str, staged_files: list[tuple[str, str]]) -> bool:
     os.makedirs(backup_dir, exist_ok=True)
     applied: list[tuple[str, str]] = []
     try:
@@ -652,20 +651,30 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
     local_ver = _read_local_version(work_dir)
 
     try:
+        remote_version = ""
+        target_files: list[str] = list(MANAGED_FILES)
+
         manifest_bytes = _fetch_github_content_bytes(repo, branch, "version.json", work_dir)
-        if not manifest_bytes:
+        if manifest_bytes:
+            manifest = json.loads(manifest_bytes.decode("utf-8"))
+            remote_version = str(manifest.get("version", "")).strip()
+            files_map = manifest.get("files")
+            if isinstance(files_map, dict) and files_map:
+                target_files = [str(k) for k in files_map.keys()]
+        else:
             ver_bytes = _fetch_github_content_bytes(repo, branch, "version.txt", work_dir)
             if ver_bytes:
-                remote_ver = ver_bytes.decode("utf-8", errors="replace").strip()
-                if remote_ver and remote_ver != local_ver:
-                    _write_local_version(work_dir, remote_ver)
+                remote_version = ver_bytes.decode("utf-8", errors="replace").strip()
+
+        if not remote_version:
             return False
 
-        manifest = json.loads(manifest_bytes.decode("utf-8"))
-        remote_version = str(manifest.get("version", "")).strip()
-        files_map = manifest.get("files") or {}
-        if not remote_version or not isinstance(files_map, dict):
-            _write_err_log(work_dir, "Invalid version.json structure")
+        missing_any = any(
+            not os.path.isfile(os.path.join(work_dir, *rel.split("/")))
+            for rel in target_files
+        )
+        if local_ver == remote_version and not missing_any:
+            _clear_err_log(work_dir)
             return False
 
         tmp_dir = os.path.join(work_dir, ".update_tmp")
@@ -675,20 +684,14 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
         os.makedirs(tmp_dir, exist_ok=True)
 
         staged: list[tuple[str, str]] = []
-        for raw_rel, meta in files_map.items():
-            safe_rel = _safe_rel_path(work_dir, str(raw_rel))
-            if not safe_rel or not isinstance(meta, dict):
-                continue
-            expected_hash = str(meta.get("sha256", "")).strip().lower()
-            if not expected_hash:
-                continue
-
-            local_target = os.path.join(work_dir, *safe_rel.split("/"))
-            if os.path.isfile(local_target) and sha256_file(local_target).lower() == expected_hash:
+        for raw_rel in target_files:
+            safe_rel = _safe_rel_path(work_dir, raw_rel)
+            if not safe_rel:
                 continue
 
             content_bytes = _fetch_github_content_bytes(repo, branch, safe_rel, work_dir)
-            if not content_bytes:
+            if not content_bytes or not _validate_content(safe_rel, content_bytes):
+                _write_err_log(work_dir, f"Validation failed for {safe_rel}")
                 shutil.rmtree(tmp_dir, ignore_errors=True)
                 return False
 
@@ -696,16 +699,10 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
             os.makedirs(os.path.dirname(tmp_file), exist_ok=True)
             with open(tmp_file, "wb") as f:
                 f.write(content_bytes)
-
-            if sha256_file(tmp_file).lower() != expected_hash:
-                _write_err_log(work_dir, f"Hash mismatch for {safe_rel}")
-                shutil.rmtree(tmp_dir, ignore_errors=True)
-                return False
-
             staged.append((safe_rel, tmp_file))
 
         if staged:
-            applied_ok = _backup_and_apply(work_dir, tmp_dir, backup_dir, staged)
+            applied_ok = _backup_and_apply(work_dir, backup_dir, staged)
             shutil.rmtree(tmp_dir, ignore_errors=True)
             shutil.rmtree(backup_dir, ignore_errors=True)
             if applied_ok:
@@ -715,9 +712,6 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
             return False
 
         shutil.rmtree(tmp_dir, ignore_errors=True)
-        if local_ver != remote_version:
-            _write_local_version(work_dir, remote_version)
-        _clear_err_log(work_dir)
         return False
     except Exception:
         _write_err_log(work_dir, traceback.format_exc())
@@ -755,7 +749,7 @@ from updater.manifest import build_manifest_data
 def main() -> int:
     base_dir = os.path.dirname(os.path.abspath(__file__))
     ver_path = os.path.join(base_dir, "version.txt")
-    version = "3.1.8"
+    version = "3.1.9"
     if os.path.exists(ver_path):
         with open(ver_path, "r", encoding="utf-8") as f:
             v = f.read().strip()
@@ -922,7 +916,7 @@ class TempMailApp:
                             return val
                 except Exception:
                     pass
-        return "3.1.8"
+        return "3.1.9"
 
     def _build_ui(self) -> None:
         top_bar = tk.Frame(self.root, bg=PALETTE["bg_panel"], height=44)
@@ -1732,7 +1726,7 @@ def read_version_txt() -> str:
                     return val
         except Exception:
             pass
-    return "3.1.8"
+    return "3.1.9"
 
 
 def sync_env_file(version: str) -> None:

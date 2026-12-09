@@ -4,8 +4,8 @@ from typing import Dict, List
 
 
 FILES: Dict[str, str] = {
-    "version.txt": "1.2.8\n",
-    "requirements.txt": "requests\n",
+    "version.txt": "3.1.4\n",
+    "requirements.txt": "requests\ncertifi\n",
     ".gitignore": (
         ".env\n"
         "sync_config.json\n"
@@ -466,10 +466,12 @@ def build_manifest_data(base_dir: str, version: str, branch: str = "development"
         "files": entries,
     }
 ''',
-    "updater/updater.py": r'''import json
+    "updater/updater.py": r'''import base64
+import json
 import os
 import shutil
 import subprocess
+import sys
 from typing import Optional
 import requests
 
@@ -480,12 +482,41 @@ DEFAULT_REPO = "huseynpc/tempmail"
 DEFAULT_BRANCH = "development"
 
 
-def _read_env_or_file(base_dir: str) -> tuple[str, str, str]:
+def _resolve_work_dir(base_dir: Optional[str] = None) -> str:
+    if base_dir:
+        return os.path.abspath(base_dir)
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.abspath(os.getcwd())
+
+
+def _read_local_version(work_dir: str) -> str:
+    ver_path = os.path.join(work_dir, "version.txt")
+    if os.path.exists(ver_path):
+        try:
+            with open(ver_path, "r", encoding="utf-8") as f:
+                val = f.read().strip()
+                if val:
+                    return val
+        except Exception:
+            pass
+    return ""
+
+
+def _write_local_version(work_dir: str, version: str) -> None:
+    if not version:
+        return
+    try:
+        with open(os.path.join(work_dir, "version.txt"), "w", encoding="utf-8") as f:
+            f.write(version.strip() + "\n")
+    except Exception:
+        pass
+
+
+def _read_repo_and_branch(work_dir: str) -> tuple[str, str]:
     repo = os.environ.get("GITHUB_REPO", DEFAULT_REPO).strip() or DEFAULT_REPO
     branch = os.environ.get("GITHUB_BRANCH", DEFAULT_BRANCH).strip() or DEFAULT_BRANCH
-    local_ver = ""
-
-    env_path = os.path.join(base_dir, ".env")
+    env_path = os.path.join(work_dir, ".env")
     if os.path.exists(env_path):
         try:
             with open(env_path, "r", encoding="utf-8") as f:
@@ -500,22 +531,9 @@ def _read_env_or_file(base_dir: str) -> tuple[str, str, str]:
                         repo = v
                     elif k == "GITHUB_BRANCH" and v:
                         branch = v
-                    elif k == "CURRENT_VERSION" and v:
-                        local_ver = v
         except Exception:
             pass
-
-    ver_path = os.path.join(base_dir, "version.txt")
-    if os.path.exists(ver_path):
-        try:
-            with open(ver_path, "r", encoding="utf-8") as f:
-                v = f.read().strip()
-                if v:
-                    local_ver = v
-        except Exception:
-            pass
-
-    return repo, branch, local_ver or "0.0.0"
+    return repo, branch
 
 
 def _safe_rel_path(base_dir: str, rel_path: str) -> Optional[str]:
@@ -554,26 +572,69 @@ def _backup_and_apply(base_dir: str, tmp_dir: str, backup_dir: str, staged_files
         return False
 
 
+def _get_verify_arg() -> bool | str:
+    try:
+        import certifi
+
+        ca_path = certifi.where()
+        if ca_path and os.path.exists(ca_path):
+            return ca_path
+    except Exception:
+        pass
+    return True
+
+
+def _fetch_github_content_bytes(repo: str, branch: str, rel_path: str) -> Optional[bytes]:
+    verify_arg = _get_verify_arg()
+    api_url = f"https://api.github.com/repos/{repo}/contents/{rel_path}"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "TempMailUpdater",
+    }
+    res = requests.get(api_url, params={"ref": branch}, headers=headers, timeout=10, verify=verify_arg)
+    if res.status_code == 200:
+        data = res.json()
+        if isinstance(data, dict) and data.get("encoding") == "base64" and data.get("content"):
+            clean_b64 = str(data["content"]).replace("\n", "").replace("\r", "")
+            return base64.b64decode(clean_b64)
+        dl_url = data.get("download_url") if isinstance(data, dict) else None
+        if dl_url:
+            sep = "&" if "?" in dl_url else "?"
+            raw_res = requests.get(
+                f"{dl_url}{sep}_cb=1",
+                headers={"User-Agent": "TempMailUpdater"},
+                timeout=12,
+                verify=verify_arg,
+            )
+            if raw_res.status_code == 200:
+                return raw_res.content
+
+    raw_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{rel_path}"
+    fb_res = requests.get(raw_url, headers={"User-Agent": "TempMailUpdater"}, timeout=10, verify=verify_arg)
+    if fb_res.status_code == 200:
+        return fb_res.content
+    return None
+
+
 def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
-    work_dir = os.path.abspath(base_dir or os.getcwd())
-    repo, branch, current_version = _read_env_or_file(work_dir)
-    raw_base = f"https://raw.githubusercontent.com/{repo}/{branch}"
+    work_dir = _resolve_work_dir(base_dir)
+    repo, branch = _read_repo_and_branch(work_dir)
+    local_ver = _read_local_version(work_dir)
 
     try:
-        m_res = requests.get(f"{raw_base}/version.json", timeout=6)
-        if m_res.status_code != 200:
-            v_res = requests.get(f"{raw_base}/version.txt", timeout=6)
-            if v_res.status_code == 200:
-                remote_ver = v_res.text.strip()
-                if remote_ver and remote_ver != current_version:
-                    with open(os.path.join(work_dir, "version.txt"), "w", encoding="utf-8") as f:
-                        f.write(remote_ver + "\n")
+        manifest_bytes = _fetch_github_content_bytes(repo, branch, "version.json")
+        if not manifest_bytes:
+            ver_bytes = _fetch_github_content_bytes(repo, branch, "version.txt")
+            if ver_bytes:
+                remote_ver = ver_bytes.decode("utf-8", errors="replace").strip()
+                if remote_ver and remote_ver != local_ver:
+                    _write_local_version(work_dir, remote_ver)
             return False
 
-        manifest = m_res.json()
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
         remote_version = str(manifest.get("version", "")).strip()
         files_map = manifest.get("files") or {}
-        if not remote_version or remote_version == current_version or not isinstance(files_map, dict):
+        if not remote_version or not isinstance(files_map, dict):
             return False
 
         tmp_dir = os.path.join(work_dir, ".update_tmp")
@@ -595,15 +656,15 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
             if os.path.isfile(local_target) and sha256_file(local_target).lower() == expected_hash:
                 continue
 
-            dl_res = requests.get(f"{raw_base}/{safe_rel}", timeout=12)
-            if dl_res.status_code != 200:
+            content_bytes = _fetch_github_content_bytes(repo, branch, safe_rel)
+            if not content_bytes:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
                 return False
 
             tmp_file = os.path.join(tmp_dir, *safe_rel.split("/"))
             os.makedirs(os.path.dirname(tmp_file), exist_ok=True)
             with open(tmp_file, "wb") as f:
-                f.write(dl_res.content)
+                f.write(content_bytes)
 
             if sha256_file(tmp_file).lower() != expected_hash:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -611,20 +672,18 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
 
             staged.append((safe_rel, tmp_file))
 
-        if not staged:
-            with open(os.path.join(work_dir, "version.txt"), "w", encoding="utf-8") as f:
-                f.write(remote_version + "\n")
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-            return False
-
-        if _backup_and_apply(work_dir, tmp_dir, backup_dir, staged):
-            with open(os.path.join(work_dir, "version.txt"), "w", encoding="utf-8") as f:
-                f.write(remote_version + "\n")
+        if staged:
+            applied_ok = _backup_and_apply(work_dir, tmp_dir, backup_dir, staged)
             shutil.rmtree(tmp_dir, ignore_errors=True)
             shutil.rmtree(backup_dir, ignore_errors=True)
-            return True
+            if applied_ok:
+                _write_local_version(work_dir, remote_version)
+                return True
+            return False
 
         shutil.rmtree(tmp_dir, ignore_errors=True)
+        if not local_ver or local_ver != remote_version:
+            _write_local_version(work_dir, remote_version)
         return False
     except Exception:
         return False
@@ -640,6 +699,8 @@ def build_exe_command(entry_script: str = "launcher.py", exe_name: str = "TempMa
         exe_name,
         "--collect-all",
         "requests",
+        "--collect-all",
+        "certifi",
         entry_script,
     ]
 
@@ -659,7 +720,7 @@ from updater.manifest import build_manifest_data
 def main() -> int:
     base_dir = os.path.dirname(os.path.abspath(__file__))
     ver_path = os.path.join(base_dir, "version.txt")
-    version = "1.2.8"
+    version = "3.1.4"
     if os.path.exists(ver_path):
         with open(ver_path, "r", encoding="utf-8") as f:
             v = f.read().strip()
@@ -679,8 +740,11 @@ def main() -> int:
 if __name__ == "__main__":
     sys.exit(main())
 ''',
-    "launcher.py": r'''import os
+    "launcher.py": r'''import importlib.util
+import os
 import sys
+from types import ModuleType
+from typing import Optional
 
 from updater.updater import check_and_apply_updates
 
@@ -691,6 +755,18 @@ def _resolve_runtime_dir() -> str:
     return os.path.dirname(os.path.abspath(__file__))
 
 
+def _load_module_from_file(module_name: str, file_path: str) -> Optional[ModuleType]:
+    if not os.path.isfile(file_path):
+        return None
+    spec = importlib.util.spec_from_file_location(module_name, file_path)
+    if not spec or not spec.loader:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def main() -> None:
     runtime_dir = _resolve_runtime_dir()
     if runtime_dir not in sys.path:
@@ -699,10 +775,13 @@ def main() -> None:
 
     check_and_apply_updates(runtime_dir)
 
-    try:
-        import app
+    external_app = os.path.join(runtime_dir, "app.py")
+    app_mod = _load_module_from_file("app", external_app)
+    if app_mod is None:
+        import app as app_mod
 
-        app.run_app()
+    try:
+        app_mod.run_app()
     except Exception as exc:
         print(f"Tətbiq başladıla bilmədi: {exc}")
 
@@ -713,6 +792,7 @@ if __name__ == "__main__":
     "app.py": r'''import datetime
 import os
 import re
+import sys
 import threading
 import time
 import tkinter as tk
@@ -791,17 +871,20 @@ class TempMailApp:
             pass
 
     def _read_version(self) -> str:
-        base_dir = os.path.dirname(os.path.abspath(__file__))
-        ver_path = os.path.join(base_dir, "version.txt")
-        if os.path.exists(ver_path):
-            try:
-                with open(ver_path, "r", encoding="utf-8") as f:
-                    val = f.read().strip()
-                    if val:
-                        return val
-            except Exception:
-                pass
-        return "1.2.8"
+        candidates = [
+            os.path.join(os.getcwd(), "version.txt"),
+            os.path.join(os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)), "version.txt"),
+        ]
+        for ver_path in candidates:
+            if os.path.exists(ver_path):
+                try:
+                    with open(ver_path, "r", encoding="utf-8") as f:
+                        val = f.read().strip()
+                        if val:
+                            return val
+                except Exception:
+                    pass
+        return "3.1.4"
 
     def _build_ui(self) -> None:
         top_bar = tk.Frame(self.root, bg=PALETTE["bg_panel"], height=44)
@@ -1597,7 +1680,7 @@ def read_version_txt() -> str:
                     return val
         except Exception:
             pass
-    return "1.2.8"
+    return "3.1.4"
 
 
 def sync_env_file(version: str) -> None:

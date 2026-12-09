@@ -1,6 +1,7 @@
 import datetime
 import os
 import re
+import sys
 import threading
 import time
 import tkinter as tk
@@ -79,17 +80,20 @@ class TempMailApp:
             pass
 
     def _read_version(self) -> str:
-        base_dir = os.path.dirname(os.path.abspath(__file__))
-        ver_path = os.path.join(base_dir, "version.txt")
-        if os.path.exists(ver_path):
-            try:
-                with open(ver_path, "r", encoding="utf-8") as f:
-                    val = f.read().strip()
-                    if val:
-                        return val
-            except Exception:
-                pass
-        return "1.2.8"
+        candidates = [
+            os.path.join(os.getcwd(), "version.txt"),
+            os.path.join(os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)), "version.txt"),
+        ]
+        for ver_path in candidates:
+            if os.path.exists(ver_path):
+                try:
+                    with open(ver_path, "r", encoding="utf-8") as f:
+                        val = f.read().strip()
+                        if val:
+                            return val
+                except Exception:
+                    pass
+        return "3.1.4"
 
     def _build_ui(self) -> None:
         top_bar = tk.Frame(self.root, bg=PALETTE["bg_panel"], height=44)

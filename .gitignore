@@ -1,0 +1,14 @@
+.env
+sync_config.json
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+*.spec
+mails.json
+mails.json.tmp
+daemon_log.txt
+silent_log.txt
+*.log

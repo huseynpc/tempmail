@@ -1,0 +1,50 @@
+{
+    "version": "3.1.4",
+    "branch": "development",
+    "files": {
+        "app.py": {
+            "sha256": "45389cac0898eb00aeabc67dcb44e84d49e70f1514a9b3fec4bdb69665da27f4",
+            "size": 23687
+        },
+        "main.py": {
+            "sha256": "1264edaa5e9e6a10236d5657da2cac4f1679ef7a999673ecc4e3303059712f0c",
+            "size": 100
+        },
+        "core/__init__.py": {
+            "sha256": "0e75a116e48d697fa5f13d147a48ccbe97f7b90974c8a848c945bbf5b286a959",
+            "size": 16
+        },
+        "core/models.py": {
+            "sha256": "a9afaf97d5bbc641df8fae466c1070e5440b97a7e5973707a5919b07aeec2888",
+            "size": 526
+        },
+        "core/otp_extractor.py": {
+            "sha256": "0de991f10df61c06507eeef27982bd4a988a81af5448fe8064c58d90add4fed0",
+            "size": 3630
+        },
+        "core/storage.py": {
+            "sha256": "d1b64603f18166811c82e6ffb4b635ff71dd48d2b851b6e487a897d5b4d5b533",
+            "size": 2244
+        },
+        "core/hardware_id.py": {
+            "sha256": "326e306547ace08dfec9fbcd84d50fb34bea5a201aa864e5551c04b04f6d1d09",
+            "size": 2680
+        },
+        "providers/__init__.py": {
+            "sha256": "9bedf479fc7ac40317b0bbc3f5b2ab5a2deea26b7264d370e009d9d37ed15ff3",
+            "size": 21
+        },
+        "providers/base_provider.py": {
+            "sha256": "d773b002e17538ded5cb24bfec703f71de96fd0fa6ff64ca3b324a04aa7ef9e0",
+            "size": 692
+        },
+        "providers/mail_tm/__init__.py": {
+            "sha256": "8f08657c9ac2c18890bc82e8b086d70e934e6e2c9f72e3cf293164c5f0ee250f",
+            "size": 82
+        },
+        "providers/mail_tm/api.py": {
+            "sha256": "786b161bad93a6422cd14a3733603794b6a4cfd6984d751da88af7ed460dcbe8",
+            "size": 4152
+        }
+    }
+}

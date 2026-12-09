@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-echo [*] Manifest yenilenir...
+echo [*] Manifest ve release EXE yenilenir...
 python build_manifest.py
 if errorlevel 1 (
     echo [XETA] build_manifest.py xeta verdi, push dayandirildi.

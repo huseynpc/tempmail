@@ -1,140 +1,17 @@
 import base64
 import json
 import os
-import shutil
 import subprocess
 import sys
-import traceback
-from typing import Optional
+import time
+from typing import List, Optional, Tuple
 import requests
-
-from updater.manifest import MANAGED_FILES
 
 
 DEFAULT_REPO = "huseynpc/tempmail"
 DEFAULT_BRANCH = "development"
-
-
-def _resolve_work_dir(base_dir: Optional[str] = None) -> str:
-    if base_dir:
-        return os.path.abspath(base_dir)
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(os.path.abspath(sys.executable))
-    return os.path.abspath(os.getcwd())
-
-
-def _write_err_log(work_dir: str, msg: str) -> None:
-    try:
-        with open(os.path.join(work_dir, "update_error.log"), "w", encoding="utf-8") as f:
-            f.write(msg + "\n")
-    except Exception:
-        pass
-
-
-def _clear_err_log(work_dir: str) -> None:
-    err_path = os.path.join(work_dir, "update_error.log")
-    if os.path.exists(err_path):
-        try:
-            os.remove(err_path)
-        except Exception:
-            pass
-
-
-def _read_local_version(work_dir: str) -> str:
-    ver_path = os.path.join(work_dir, "version.txt")
-    if os.path.exists(ver_path):
-        try:
-            with open(ver_path, "r", encoding="utf-8") as f:
-                val = f.read().strip()
-                if val:
-                    return val
-        except Exception:
-            pass
-    return ""
-
-
-def _write_local_version(work_dir: str, version: str) -> None:
-    if not version:
-        return
-    try:
-        ver_path = os.path.join(work_dir, "version.txt")
-        tmp_ver = f"{ver_path}.tmp"
-        with open(tmp_ver, "w", encoding="utf-8") as f:
-            f.write(version.strip() + "\n")
-        os.replace(tmp_ver, ver_path)
-    except Exception:
-        pass
-
-
-def _read_repo_and_branch(work_dir: str) -> tuple[str, str]:
-    repo = os.environ.get("GITHUB_REPO", DEFAULT_REPO).strip() or DEFAULT_REPO
-    branch = os.environ.get("GITHUB_BRANCH", DEFAULT_BRANCH).strip() or DEFAULT_BRANCH
-    env_path = os.path.join(work_dir, ".env")
-    if os.path.exists(env_path):
-        try:
-            with open(env_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    s = line.strip()
-                    if not s or s.startswith("#") or "=" not in s:
-                        continue
-                    k, v = s.split("=", 1)
-                    k = k.strip()
-                    v = v.strip().strip('"').strip("'")
-                    if k == "GITHUB_REPO" and v:
-                        repo = v
-                    elif k == "GITHUB_BRANCH" and v:
-                        branch = v
-        except Exception:
-            pass
-    return repo, branch
-
-
-def _safe_rel_path(base_dir: str, rel_path: str) -> Optional[str]:
-    norm = rel_path.replace("\\", "/").lstrip("/")
-    if not norm or ".." in norm.split("/"):
-        return None
-    full = os.path.abspath(os.path.join(base_dir, *norm.split("/")))
-    base_abs = os.path.abspath(base_dir)
-    if full != base_abs and not full.startswith(base_abs + os.sep):
-        return None
-    return norm
-
-
-def _validate_content(rel_path: str, content_bytes: bytes) -> bool:
-    if not content_bytes or len(content_bytes.strip()) == 0:
-        return False
-    if rel_path.endswith(".py"):
-        try:
-            source = content_bytes.decode("utf-8")
-            compile(source, rel_path, "exec")
-        except Exception:
-            return False
-    return True
-
-
-def _backup_and_apply(base_dir: str, backup_dir: str, staged_files: list[tuple[str, str]]) -> bool:
-    os.makedirs(backup_dir, exist_ok=True)
-    applied: list[tuple[str, str]] = []
-    try:
-        for rel_norm, src_tmp in staged_files:
-            dst_path = os.path.join(base_dir, *rel_norm.split("/"))
-            bak_path = os.path.join(backup_dir, *rel_norm.split("/"))
-            os.makedirs(os.path.dirname(dst_path), exist_ok=True)
-            if os.path.exists(dst_path):
-                os.makedirs(os.path.dirname(bak_path), exist_ok=True)
-                shutil.copy2(dst_path, bak_path)
-            shutil.copy2(src_tmp, dst_path)
-            applied.append((rel_norm, dst_path))
-        return True
-    except Exception:
-        for rel_norm, dst_path in applied:
-            bak_path = os.path.join(backup_dir, *rel_norm.split("/"))
-            if os.path.exists(bak_path):
-                try:
-                    shutil.copy2(bak_path, dst_path)
-                except Exception:
-                    pass
-        return False
+BUNDLED_VERSION = "3.2.0"
+EXE_REMOTE_PATH = "release/TempMailLauncher.exe"
 
 
 def _get_verify_arg() -> bool | str:
@@ -149,7 +26,26 @@ def _get_verify_arg() -> bool | str:
     return True
 
 
-def _fetch_github_content_bytes(repo: str, branch: str, rel_path: str, work_dir: str) -> Optional[bytes]:
+def _read_repo_and_branch() -> Tuple[str, str]:
+    repo = os.environ.get("GITHUB_REPO", DEFAULT_REPO).strip() or DEFAULT_REPO
+    branch = os.environ.get("GITHUB_BRANCH", DEFAULT_BRANCH).strip() or DEFAULT_BRANCH
+    return repo, branch
+
+
+def cleanup_old_exe() -> None:
+    if not getattr(sys, "frozen", False):
+        return
+    old_path = f"{os.path.abspath(sys.executable)}.old"
+    if os.path.exists(old_path):
+        for _ in range(5):
+            try:
+                os.remove(old_path)
+                break
+            except Exception:
+                time.sleep(0.2)
+
+
+def _fetch_remote_text(repo: str, branch: str, rel_path: str, logs: List[str]) -> Optional[str]:
     verify_arg = _get_verify_arg()
     api_url = f"https://api.github.com/repos/{repo}/contents/{rel_path}"
     headers = {
@@ -157,110 +53,137 @@ def _fetch_github_content_bytes(repo: str, branch: str, rel_path: str, work_dir:
         "User-Agent": "TempMailUpdater",
     }
     try:
-        res = requests.get(api_url, params={"ref": branch}, headers=headers, timeout=10, verify=verify_arg)
+        res = requests.get(
+            api_url,
+            params={"ref": branch, "_ts": os.urandom(4).hex()},
+            headers=headers,
+            timeout=10,
+            verify=verify_arg,
+        )
         if res.status_code == 200:
             data = res.json()
             if isinstance(data, dict) and data.get("encoding") == "base64" and data.get("content"):
                 clean_b64 = str(data["content"]).replace("\n", "").replace("\r", "")
-                return base64.b64decode(clean_b64)
+                return base64.b64decode(clean_b64).decode("utf-8", errors="replace").strip()
             dl_url = data.get("download_url") if isinstance(data, dict) else None
             if dl_url:
                 sep = "&" if "?" in dl_url else "?"
                 raw_res = requests.get(
-                    f"{dl_url}{sep}_cb=1",
-                    headers={"User-Agent": "TempMailUpdater"},
-                    timeout=12,
+                    f"{dl_url}{sep}_cb={os.urandom(4).hex()}",
+                    headers={"User-Agent": "TempMailUpdater", "Cache-Control": "no-cache"},
+                    timeout=10,
                     verify=verify_arg,
                 )
                 if raw_res.status_code == 200:
-                    return raw_res.content
+                    return raw_res.text.strip()
         else:
-            _write_err_log(work_dir, f"API status {res.status_code} for {rel_path}: {res.text[:250]}")
+            logs.append(f"[!] GitHub API cavabı ({rel_path}): HTTP {res.status_code}")
     except Exception as exc:
-        _write_err_log(work_dir, f"API exception for {rel_path}: {exc!r}")
+        logs.append(f"[!] GitHub API xətası ({rel_path}): {exc}")
 
-    raw_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{rel_path}"
+    raw_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{rel_path}?_cb={os.urandom(4).hex()}"
     try:
-        fb_res = requests.get(raw_url, headers={"User-Agent": "TempMailUpdater"}, timeout=10, verify=verify_arg)
+        fb_res = requests.get(
+            raw_url,
+            headers={"User-Agent": "TempMailUpdater", "Cache-Control": "no-cache"},
+            timeout=10,
+            verify=verify_arg,
+        )
         if fb_res.status_code == 200:
-            return fb_res.content
-        _write_err_log(work_dir, f"RAW status {fb_res.status_code} for {rel_path}")
+            return fb_res.text.strip()
+        logs.append(f"[!] GitHub RAW cavabı ({rel_path}): HTTP {fb_res.status_code}")
     except Exception as exc:
-        _write_err_log(work_dir, f"RAW exception for {rel_path}: {exc!r}")
+        logs.append(f"[!] GitHub RAW xətası ({rel_path}): {exc}")
+
     return None
 
 
-def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
-    work_dir = _resolve_work_dir(base_dir)
-    repo, branch = _read_repo_and_branch(work_dir)
-    local_ver = _read_local_version(work_dir)
+def _download_new_exe(repo: str, branch: str, dest_new_path: str, logs: List[str]) -> bool:
+    verify_arg = _get_verify_arg()
+    candidates = [
+        f"https://github.com/{repo}/releases/latest/download/TempMailLauncher.exe",
+        f"https://raw.githubusercontent.com/{repo}/{branch}/{EXE_REMOTE_PATH}?_cb={os.urandom(4).hex()}",
+    ]
+    for url in candidates:
+        try:
+            res = requests.get(
+                url,
+                headers={"User-Agent": "TempMailUpdater", "Cache-Control": "no-cache"},
+                timeout=30,
+                stream=True,
+                allow_redirects=True,
+                verify=verify_arg,
+            )
+            if res.status_code == 200:
+                total = 0
+                with open(dest_new_path, "wb") as f:
+                    for chunk in res.iter_content(chunk_size=65536):
+                        if chunk:
+                            f.write(chunk)
+                            total += len(chunk)
+                if total > 500_000:
+                    with open(dest_new_path, "rb") as chk:
+                        magic = chk.read(2)
+                    if magic == b"MZ":
+                        return True
+                if os.path.exists(dest_new_path):
+                    os.remove(dest_new_path)
+        except Exception as exc:
+            logs.append(f"[!] EXE yükləmə xətası: {exc}")
+    return False
+
+
+def check_and_self_update() -> Tuple[bool, List[str]]:
+    logs: List[str] = []
+    cleanup_old_exe()
+    repo, branch = _read_repo_and_branch()
+    logs.append(f"[*] Yeniləmə yoxlanılır (daxili: v{BUNDLED_VERSION})...")
+
+    remote_ver = _fetch_remote_text(repo, branch, "version.txt", logs)
+    if not remote_ver:
+        ver_json = _fetch_remote_text(repo, branch, "version.json", logs)
+        if ver_json:
+            try:
+                remote_ver = str(json.loads(ver_json).get("version", "")).strip()
+            except Exception:
+                remote_ver = ""
+
+    if not remote_ver:
+        logs.append("[!] Uzaq versiya yoxlanıla bilmədi, mövcud versiya işlədilir.")
+        return False, logs
+
+    if remote_ver == BUNDLED_VERSION:
+        logs.append(f"[+] Proqram ən son versiyadadır (v{BUNDLED_VERSION}).")
+        return False, logs
+
+    logs.append(f"[*] Yeni versiya tapıldı: v{remote_ver}. EXE yenilənir...")
+    if not getattr(sys, "frozen", False):
+        logs.append("[i] Skript rejimində EXE əvəzlənməsi atlandı.")
+        return False, logs
+
+    exe_path = os.path.abspath(sys.executable)
+    new_exe_path = f"{exe_path}.new"
+    old_exe_path = f"{exe_path}.old"
+
+    if not _download_new_exe(repo, branch, new_exe_path, logs):
+        logs.append("[!] Yeni EXE paketi GitHub-da tapılmadı (release/TempMailLauncher.exe və ya GitHub Release).")
+        return False, logs
 
     try:
-        remote_version = ""
-        target_files: list[str] = list(MANAGED_FILES)
-
-        manifest_bytes = _fetch_github_content_bytes(repo, branch, "version.json", work_dir)
-        if manifest_bytes:
-            manifest = json.loads(manifest_bytes.decode("utf-8"))
-            remote_version = str(manifest.get("version", "")).strip()
-            files_map = manifest.get("files")
-            if isinstance(files_map, dict) and files_map:
-                target_files = [str(k) for k in files_map.keys()]
-        else:
-            ver_bytes = _fetch_github_content_bytes(repo, branch, "version.txt", work_dir)
-            if ver_bytes:
-                remote_version = ver_bytes.decode("utf-8", errors="replace").strip()
-
-        if not remote_version:
-            return False
-
-        missing_any = any(
-            not os.path.isfile(os.path.join(work_dir, *rel.split("/")))
-            for rel in target_files
-        )
-        if local_ver == remote_version and not missing_any:
-            _clear_err_log(work_dir)
-            return False
-
-        tmp_dir = os.path.join(work_dir, ".update_tmp")
-        backup_dir = os.path.join(work_dir, ".update_backup")
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        shutil.rmtree(backup_dir, ignore_errors=True)
-        os.makedirs(tmp_dir, exist_ok=True)
-
-        staged: list[tuple[str, str]] = []
-        for raw_rel in target_files:
-            safe_rel = _safe_rel_path(work_dir, raw_rel)
-            if not safe_rel:
-                continue
-
-            content_bytes = _fetch_github_content_bytes(repo, branch, safe_rel, work_dir)
-            if not content_bytes or not _validate_content(safe_rel, content_bytes):
-                _write_err_log(work_dir, f"Validation failed for {safe_rel}")
-                shutil.rmtree(tmp_dir, ignore_errors=True)
-                return False
-
-            tmp_file = os.path.join(tmp_dir, *safe_rel.split("/"))
-            os.makedirs(os.path.dirname(tmp_file), exist_ok=True)
-            with open(tmp_file, "wb") as f:
-                f.write(content_bytes)
-            staged.append((safe_rel, tmp_file))
-
-        if staged:
-            applied_ok = _backup_and_apply(work_dir, backup_dir, staged)
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-            shutil.rmtree(backup_dir, ignore_errors=True)
-            if applied_ok:
-                _write_local_version(work_dir, remote_version)
-                _clear_err_log(work_dir)
-                return True
-            return False
-
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        return False
-    except Exception:
-        _write_err_log(work_dir, traceback.format_exc())
-        return False
+        if os.path.exists(old_exe_path):
+            os.remove(old_exe_path)
+        os.rename(exe_path, old_exe_path)
+        os.rename(new_exe_path, exe_path)
+        subprocess.Popen([exe_path], cwd=os.path.dirname(exe_path))
+        return True, logs
+    except Exception as exc:
+        logs.append(f"[!] EXE dəyişdirilərkən xəta: {exc}")
+        if not os.path.exists(exe_path) and os.path.exists(old_exe_path):
+            try:
+                os.rename(old_exe_path, exe_path)
+            except Exception:
+                pass
+        return False, logs
 
 
 def build_exe_command(entry_script: str = "launcher.py", exe_name: str = "TempMailLauncher") -> list[str]:

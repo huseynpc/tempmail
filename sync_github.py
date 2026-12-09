@@ -11,7 +11,7 @@ from urllib.parse import quote
 CONFIG_FILE = "sync_config.json"
 IGNORED_DIRS = {".git", "__pycache__", "dist", "build", ".venv", "venv", "env", ".update_tmp", ".update_backup"}
 IGNORED_FILES = {".env", "mails.json", "mails.json.tmp", "sync_config.json"}
-IGNORED_EXTS = {".pyc", ".pyo", ".pyd", ".log", ".tmp", ".swp", ".spec", ".key", ".pem"}
+IGNORED_EXTS = {".pyc", ".pyo", ".pyd", ".log", ".tmp", ".swp", ".spec", ".key", ".pem", ".old", ".new"}
 
 
 def run_git(args: List[str], cwd: str) -> Tuple[int, str, str]:

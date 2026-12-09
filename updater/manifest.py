@@ -28,5 +28,6 @@ def build_manifest_data(base_dir: str, version: str, branch: str = "development"
     return {
         "version": version.strip(),
         "branch": branch.strip(),
+        "exe_asset": "TempMailLauncher.exe",
         "files": entries,
     }

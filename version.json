@@ -1,9 +1,10 @@
 {
-    "version": "3.2.2",
+    "version": "3.2.0",
     "branch": "development",
+    "exe_asset": "TempMailLauncher.exe",
     "files": {
         "app.py": {
-            "size": 23999
+            "size": 23601
         },
         "main.py": {
             "size": 100

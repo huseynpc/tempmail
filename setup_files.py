@@ -4,7 +4,7 @@ from typing import Dict, List
 
 
 FILES: Dict[str, str] = {
-    "version.txt": "3.1.9\n",
+    "version.txt": "3.2.0\n",
     "requirements.txt": "requests\ncertifi\n",
     ".gitignore": (
         ".env\n"
@@ -21,6 +21,8 @@ FILES: Dict[str, str] = {
         "daemon_log.txt\n"
         "silent_log.txt\n"
         "*.log\n"
+        "*.old\n"
+        "*.new\n"
         ".update_tmp/\n"
         ".update_backup/\n"
     ),
@@ -450,146 +452,24 @@ def build_manifest_data(base_dir: str, version: str, branch: str = "development"
     return {
         "version": version.strip(),
         "branch": branch.strip(),
+        "exe_asset": "TempMailLauncher.exe",
         "files": entries,
     }
 ''',
     "updater/updater.py": r'''import base64
 import json
 import os
-import shutil
 import subprocess
 import sys
-import traceback
-from typing import Optional
+import time
+from typing import List, Optional, Tuple
 import requests
-
-from updater.manifest import MANAGED_FILES
 
 
 DEFAULT_REPO = "huseynpc/tempmail"
 DEFAULT_BRANCH = "development"
-
-
-def _resolve_work_dir(base_dir: Optional[str] = None) -> str:
-    if base_dir:
-        return os.path.abspath(base_dir)
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(os.path.abspath(sys.executable))
-    return os.path.abspath(os.getcwd())
-
-
-def _write_err_log(work_dir: str, msg: str) -> None:
-    try:
-        with open(os.path.join(work_dir, "update_error.log"), "w", encoding="utf-8") as f:
-            f.write(msg + "\n")
-    except Exception:
-        pass
-
-
-def _clear_err_log(work_dir: str) -> None:
-    err_path = os.path.join(work_dir, "update_error.log")
-    if os.path.exists(err_path):
-        try:
-            os.remove(err_path)
-        except Exception:
-            pass
-
-
-def _read_local_version(work_dir: str) -> str:
-    ver_path = os.path.join(work_dir, "version.txt")
-    if os.path.exists(ver_path):
-        try:
-            with open(ver_path, "r", encoding="utf-8") as f:
-                val = f.read().strip()
-                if val:
-                    return val
-        except Exception:
-            pass
-    return ""
-
-
-def _write_local_version(work_dir: str, version: str) -> None:
-    if not version:
-        return
-    try:
-        ver_path = os.path.join(work_dir, "version.txt")
-        tmp_ver = f"{ver_path}.tmp"
-        with open(tmp_ver, "w", encoding="utf-8") as f:
-            f.write(version.strip() + "\n")
-        os.replace(tmp_ver, ver_path)
-    except Exception:
-        pass
-
-
-def _read_repo_and_branch(work_dir: str) -> tuple[str, str]:
-    repo = os.environ.get("GITHUB_REPO", DEFAULT_REPO).strip() or DEFAULT_REPO
-    branch = os.environ.get("GITHUB_BRANCH", DEFAULT_BRANCH).strip() or DEFAULT_BRANCH
-    env_path = os.path.join(work_dir, ".env")
-    if os.path.exists(env_path):
-        try:
-            with open(env_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    s = line.strip()
-                    if not s or s.startswith("#") or "=" not in s:
-                        continue
-                    k, v = s.split("=", 1)
-                    k = k.strip()
-                    v = v.strip().strip('"').strip("'")
-                    if k == "GITHUB_REPO" and v:
-                        repo = v
-                    elif k == "GITHUB_BRANCH" and v:
-                        branch = v
-        except Exception:
-            pass
-    return repo, branch
-
-
-def _safe_rel_path(base_dir: str, rel_path: str) -> Optional[str]:
-    norm = rel_path.replace("\\", "/").lstrip("/")
-    if not norm or ".." in norm.split("/"):
-        return None
-    full = os.path.abspath(os.path.join(base_dir, *norm.split("/")))
-    base_abs = os.path.abspath(base_dir)
-    if full != base_abs and not full.startswith(base_abs + os.sep):
-        return None
-    return norm
-
-
-def _validate_content(rel_path: str, content_bytes: bytes) -> bool:
-    if not content_bytes or len(content_bytes.strip()) == 0:
-        return False
-    if rel_path.endswith(".py"):
-        try:
-            source = content_bytes.decode("utf-8")
-            compile(source, rel_path, "exec")
-        except Exception:
-            return False
-    return True
-
-
-def _backup_and_apply(base_dir: str, backup_dir: str, staged_files: list[tuple[str, str]]) -> bool:
-    os.makedirs(backup_dir, exist_ok=True)
-    applied: list[tuple[str, str]] = []
-    try:
-        for rel_norm, src_tmp in staged_files:
-            dst_path = os.path.join(base_dir, *rel_norm.split("/"))
-            bak_path = os.path.join(backup_dir, *rel_norm.split("/"))
-            os.makedirs(os.path.dirname(dst_path), exist_ok=True)
-            if os.path.exists(dst_path):
-                os.makedirs(os.path.dirname(bak_path), exist_ok=True)
-                shutil.copy2(dst_path, bak_path)
-            shutil.copy2(src_tmp, dst_path)
-            applied.append((rel_norm, dst_path))
-        return True
-    except Exception:
-        for rel_norm, dst_path in applied:
-            bak_path = os.path.join(backup_dir, *rel_norm.split("/"))
-            if os.path.exists(bak_path):
-                try:
-                    shutil.copy2(bak_path, dst_path)
-                except Exception:
-                    pass
-        return False
+BUNDLED_VERSION = "3.2.0"
+EXE_REMOTE_PATH = "release/TempMailLauncher.exe"
 
 
 def _get_verify_arg() -> bool | str:
@@ -604,7 +484,26 @@ def _get_verify_arg() -> bool | str:
     return True
 
 
-def _fetch_github_content_bytes(repo: str, branch: str, rel_path: str, work_dir: str) -> Optional[bytes]:
+def _read_repo_and_branch() -> Tuple[str, str]:
+    repo = os.environ.get("GITHUB_REPO", DEFAULT_REPO).strip() or DEFAULT_REPO
+    branch = os.environ.get("GITHUB_BRANCH", DEFAULT_BRANCH).strip() or DEFAULT_BRANCH
+    return repo, branch
+
+
+def cleanup_old_exe() -> None:
+    if not getattr(sys, "frozen", False):
+        return
+    old_path = f"{os.path.abspath(sys.executable)}.old"
+    if os.path.exists(old_path):
+        for _ in range(5):
+            try:
+                os.remove(old_path)
+                break
+            except Exception:
+                time.sleep(0.2)
+
+
+def _fetch_remote_text(repo: str, branch: str, rel_path: str, logs: List[str]) -> Optional[str]:
     verify_arg = _get_verify_arg()
     api_url = f"https://api.github.com/repos/{repo}/contents/{rel_path}"
     headers = {
@@ -612,110 +511,137 @@ def _fetch_github_content_bytes(repo: str, branch: str, rel_path: str, work_dir:
         "User-Agent": "TempMailUpdater",
     }
     try:
-        res = requests.get(api_url, params={"ref": branch}, headers=headers, timeout=10, verify=verify_arg)
+        res = requests.get(
+            api_url,
+            params={"ref": branch, "_ts": os.urandom(4).hex()},
+            headers=headers,
+            timeout=10,
+            verify=verify_arg,
+        )
         if res.status_code == 200:
             data = res.json()
             if isinstance(data, dict) and data.get("encoding") == "base64" and data.get("content"):
                 clean_b64 = str(data["content"]).replace("\n", "").replace("\r", "")
-                return base64.b64decode(clean_b64)
+                return base64.b64decode(clean_b64).decode("utf-8", errors="replace").strip()
             dl_url = data.get("download_url") if isinstance(data, dict) else None
             if dl_url:
                 sep = "&" if "?" in dl_url else "?"
                 raw_res = requests.get(
-                    f"{dl_url}{sep}_cb=1",
-                    headers={"User-Agent": "TempMailUpdater"},
-                    timeout=12,
+                    f"{dl_url}{sep}_cb={os.urandom(4).hex()}",
+                    headers={"User-Agent": "TempMailUpdater", "Cache-Control": "no-cache"},
+                    timeout=10,
                     verify=verify_arg,
                 )
                 if raw_res.status_code == 200:
-                    return raw_res.content
+                    return raw_res.text.strip()
         else:
-            _write_err_log(work_dir, f"API status {res.status_code} for {rel_path}: {res.text[:250]}")
+            logs.append(f"[!] GitHub API cavabı ({rel_path}): HTTP {res.status_code}")
     except Exception as exc:
-        _write_err_log(work_dir, f"API exception for {rel_path}: {exc!r}")
+        logs.append(f"[!] GitHub API xətası ({rel_path}): {exc}")
 
-    raw_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{rel_path}"
+    raw_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{rel_path}?_cb={os.urandom(4).hex()}"
     try:
-        fb_res = requests.get(raw_url, headers={"User-Agent": "TempMailUpdater"}, timeout=10, verify=verify_arg)
+        fb_res = requests.get(
+            raw_url,
+            headers={"User-Agent": "TempMailUpdater", "Cache-Control": "no-cache"},
+            timeout=10,
+            verify=verify_arg,
+        )
         if fb_res.status_code == 200:
-            return fb_res.content
-        _write_err_log(work_dir, f"RAW status {fb_res.status_code} for {rel_path}")
+            return fb_res.text.strip()
+        logs.append(f"[!] GitHub RAW cavabı ({rel_path}): HTTP {fb_res.status_code}")
     except Exception as exc:
-        _write_err_log(work_dir, f"RAW exception for {rel_path}: {exc!r}")
+        logs.append(f"[!] GitHub RAW xətası ({rel_path}): {exc}")
+
     return None
 
 
-def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
-    work_dir = _resolve_work_dir(base_dir)
-    repo, branch = _read_repo_and_branch(work_dir)
-    local_ver = _read_local_version(work_dir)
+def _download_new_exe(repo: str, branch: str, dest_new_path: str, logs: List[str]) -> bool:
+    verify_arg = _get_verify_arg()
+    candidates = [
+        f"https://github.com/{repo}/releases/latest/download/TempMailLauncher.exe",
+        f"https://raw.githubusercontent.com/{repo}/{branch}/{EXE_REMOTE_PATH}?_cb={os.urandom(4).hex()}",
+    ]
+    for url in candidates:
+        try:
+            res = requests.get(
+                url,
+                headers={"User-Agent": "TempMailUpdater", "Cache-Control": "no-cache"},
+                timeout=30,
+                stream=True,
+                allow_redirects=True,
+                verify=verify_arg,
+            )
+            if res.status_code == 200:
+                total = 0
+                with open(dest_new_path, "wb") as f:
+                    for chunk in res.iter_content(chunk_size=65536):
+                        if chunk:
+                            f.write(chunk)
+                            total += len(chunk)
+                if total > 500_000:
+                    with open(dest_new_path, "rb") as chk:
+                        magic = chk.read(2)
+                    if magic == b"MZ":
+                        return True
+                if os.path.exists(dest_new_path):
+                    os.remove(dest_new_path)
+        except Exception as exc:
+            logs.append(f"[!] EXE yükləmə xətası: {exc}")
+    return False
+
+
+def check_and_self_update() -> Tuple[bool, List[str]]:
+    logs: List[str] = []
+    cleanup_old_exe()
+    repo, branch = _read_repo_and_branch()
+    logs.append(f"[*] Yeniləmə yoxlanılır (daxili: v{BUNDLED_VERSION})...")
+
+    remote_ver = _fetch_remote_text(repo, branch, "version.txt", logs)
+    if not remote_ver:
+        ver_json = _fetch_remote_text(repo, branch, "version.json", logs)
+        if ver_json:
+            try:
+                remote_ver = str(json.loads(ver_json).get("version", "")).strip()
+            except Exception:
+                remote_ver = ""
+
+    if not remote_ver:
+        logs.append("[!] Uzaq versiya yoxlanıla bilmədi, mövcud versiya işlədilir.")
+        return False, logs
+
+    if remote_ver == BUNDLED_VERSION:
+        logs.append(f"[+] Proqram ən son versiyadadır (v{BUNDLED_VERSION}).")
+        return False, logs
+
+    logs.append(f"[*] Yeni versiya tapıldı: v{remote_ver}. EXE yenilənir...")
+    if not getattr(sys, "frozen", False):
+        logs.append("[i] Skript rejimində EXE əvəzlənməsi atlandı.")
+        return False, logs
+
+    exe_path = os.path.abspath(sys.executable)
+    new_exe_path = f"{exe_path}.new"
+    old_exe_path = f"{exe_path}.old"
+
+    if not _download_new_exe(repo, branch, new_exe_path, logs):
+        logs.append("[!] Yeni EXE paketi GitHub-da tapılmadı (release/TempMailLauncher.exe və ya GitHub Release).")
+        return False, logs
 
     try:
-        remote_version = ""
-        target_files: list[str] = list(MANAGED_FILES)
-
-        manifest_bytes = _fetch_github_content_bytes(repo, branch, "version.json", work_dir)
-        if manifest_bytes:
-            manifest = json.loads(manifest_bytes.decode("utf-8"))
-            remote_version = str(manifest.get("version", "")).strip()
-            files_map = manifest.get("files")
-            if isinstance(files_map, dict) and files_map:
-                target_files = [str(k) for k in files_map.keys()]
-        else:
-            ver_bytes = _fetch_github_content_bytes(repo, branch, "version.txt", work_dir)
-            if ver_bytes:
-                remote_version = ver_bytes.decode("utf-8", errors="replace").strip()
-
-        if not remote_version:
-            return False
-
-        missing_any = any(
-            not os.path.isfile(os.path.join(work_dir, *rel.split("/")))
-            for rel in target_files
-        )
-        if local_ver == remote_version and not missing_any:
-            _clear_err_log(work_dir)
-            return False
-
-        tmp_dir = os.path.join(work_dir, ".update_tmp")
-        backup_dir = os.path.join(work_dir, ".update_backup")
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        shutil.rmtree(backup_dir, ignore_errors=True)
-        os.makedirs(tmp_dir, exist_ok=True)
-
-        staged: list[tuple[str, str]] = []
-        for raw_rel in target_files:
-            safe_rel = _safe_rel_path(work_dir, raw_rel)
-            if not safe_rel:
-                continue
-
-            content_bytes = _fetch_github_content_bytes(repo, branch, safe_rel, work_dir)
-            if not content_bytes or not _validate_content(safe_rel, content_bytes):
-                _write_err_log(work_dir, f"Validation failed for {safe_rel}")
-                shutil.rmtree(tmp_dir, ignore_errors=True)
-                return False
-
-            tmp_file = os.path.join(tmp_dir, *safe_rel.split("/"))
-            os.makedirs(os.path.dirname(tmp_file), exist_ok=True)
-            with open(tmp_file, "wb") as f:
-                f.write(content_bytes)
-            staged.append((safe_rel, tmp_file))
-
-        if staged:
-            applied_ok = _backup_and_apply(work_dir, backup_dir, staged)
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-            shutil.rmtree(backup_dir, ignore_errors=True)
-            if applied_ok:
-                _write_local_version(work_dir, remote_version)
-                _clear_err_log(work_dir)
-                return True
-            return False
-
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        return False
-    except Exception:
-        _write_err_log(work_dir, traceback.format_exc())
-        return False
+        if os.path.exists(old_exe_path):
+            os.remove(old_exe_path)
+        os.rename(exe_path, old_exe_path)
+        os.rename(new_exe_path, exe_path)
+        subprocess.Popen([exe_path], cwd=os.path.dirname(exe_path))
+        return True, logs
+    except Exception as exc:
+        logs.append(f"[!] EXE dəyişdirilərkən xəta: {exc}")
+        if not os.path.exists(exe_path) and os.path.exists(old_exe_path):
+            try:
+                os.rename(old_exe_path, exe_path)
+            except Exception:
+                pass
+        return False, logs
 
 
 def build_exe_command(entry_script: str = "launcher.py", exe_name: str = "TempMailLauncher") -> list[str]:
@@ -741,15 +667,37 @@ def run_pyinstaller(base_dir: str) -> int:
 ''',
     "build_manifest.py": r'''import json
 import os
+import re
+import shutil
 import sys
 
 from updater.manifest import build_manifest_data
 
 
+def _sync_bundled_version(base_dir: str, version: str) -> None:
+    targets = [
+        os.path.join(base_dir, "updater", "updater.py"),
+        os.path.join(base_dir, "app.py"),
+    ]
+    for path in targets:
+        if not os.path.isfile(path):
+            continue
+        with open(path, "r", encoding="utf-8") as f:
+            content = f.read()
+        updated = re.sub(
+            r'BUNDLED_VERSION\s*=\s*"[^"]+"',
+            f'BUNDLED_VERSION = "{version}"',
+            content,
+        )
+        if updated != content:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(updated)
+
+
 def main() -> int:
     base_dir = os.path.dirname(os.path.abspath(__file__))
     ver_path = os.path.join(base_dir, "version.txt")
-    version = "3.1.9"
+    version = "3.2.0"
     if os.path.exists(ver_path):
         with open(ver_path, "r", encoding="utf-8") as f:
             v = f.read().strip()
@@ -758,70 +706,43 @@ def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1].strip():
         version = sys.argv[1].strip()
 
+    _sync_bundled_version(base_dir, version)
+
+    dist_exe = os.path.join(base_dir, "dist", "TempMailLauncher.exe")
+    release_dir = os.path.join(base_dir, "release")
+    if os.path.isfile(dist_exe):
+        os.makedirs(release_dir, exist_ok=True)
+        shutil.copy2(dist_exe, os.path.join(release_dir, "TempMailLauncher.exe"))
+        print("[+] release/TempMailLauncher.exe yeniləndi.")
+
     manifest = build_manifest_data(base_dir, version=version, branch="development")
     out_path = os.path.join(base_dir, "version.json")
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=4, ensure_ascii=False)
-    print(f"[OK] version.json yaradıldı (v{version}, {len(manifest['files'])} fayl).")
+    print(f"[OK] version.json yaradıldı (v{version}).")
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
 ''',
-    "launcher.py": r'''import importlib.util
-import os
-import sys
-from types import ModuleType
-from typing import Optional
-
-from updater.updater import check_and_apply_updates
-
-
-def _resolve_runtime_dir() -> str:
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(os.path.abspath(sys.executable))
-    return os.path.dirname(os.path.abspath(__file__))
-
-
-def _load_module_from_file(module_name: str, file_path: str) -> Optional[ModuleType]:
-    if not os.path.isfile(file_path):
-        return None
-    spec = importlib.util.spec_from_file_location(module_name, file_path)
-    if not spec or not spec.loader:
-        return None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+    "launcher.py": r'''import sys
+from updater.updater import BUNDLED_VERSION, check_and_self_update
+import app
 
 
 def main() -> None:
-    runtime_dir = _resolve_runtime_dir()
-    if runtime_dir not in sys.path:
-        sys.path.insert(0, runtime_dir)
-    os.chdir(runtime_dir)
-
-    check_and_apply_updates(runtime_dir)
-
-    external_app = os.path.join(runtime_dir, "app.py")
-    app_mod = _load_module_from_file("app", external_app)
-    if app_mod is None:
-        import app as app_mod
-
-    try:
-        app_mod.run_app()
-    except Exception as exc:
-        print(f"Tətbiq başladıla bilmədi: {exc}")
+    restarted, update_logs = check_and_self_update()
+    if restarted:
+        sys.exit(0)
+    app.run_app(active_version=BUNDLED_VERSION, startup_logs=update_logs)
 
 
 if __name__ == "__main__":
     main()
 ''',
     "app.py": r'''import datetime
-import os
 import re
-import sys
 import threading
 import time
 import tkinter as tk
@@ -833,6 +754,8 @@ from core.models import EmailMessage, TempAccount
 from core.storage import AccountStorage
 from providers.mail_tm import MailTmProvider
 
+
+BUNDLED_VERSION = "3.2.0"
 
 PALETTE = {
     "bg_dark": "#0d0b14",
@@ -853,8 +776,10 @@ PALETTE = {
 
 
 class TempMailApp:
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, active_version: str = BUNDLED_VERSION, startup_logs: Optional[List[str]] = None):
         self.root = root
+        self.active_version = active_version
+        self.startup_logs = startup_logs or []
         self.root.title("Temp Mail Pro")
         self.root.geometry("1120x700")
         self.root.minsize(920, 560)
@@ -899,35 +824,15 @@ class TempMailApp:
         except Exception:
             pass
 
-    def _read_version(self) -> str:
-        exe_dir = os.path.dirname(
-            os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)
-        )
-        candidates = [
-            os.path.join(exe_dir, "version.txt"),
-            os.path.join(os.getcwd(), "version.txt"),
-        ]
-        for ver_path in candidates:
-            if os.path.exists(ver_path):
-                try:
-                    with open(ver_path, "r", encoding="utf-8") as f:
-                        val = f.read().strip()
-                        if val:
-                            return val
-                except Exception:
-                    pass
-        return "3.1.9"
-
     def _build_ui(self) -> None:
         top_bar = tk.Frame(self.root, bg=PALETTE["bg_panel"], height=44)
         top_bar.pack(fill=tk.X)
         top_bar.pack_propagate(False)
 
-        ver = self._read_version()
         now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
         tk.Label(
             top_bar,
-            text=f"TEMP MAIL PRO  |  v{ver}  |  {now}",
+            text=f"TEMP MAIL PRO  |  v{self.active_version}  |  {now}",
             bg=PALETTE["bg_panel"],
             fg=PALETTE["text_main"],
             font=("Segoe UI", 9, "bold"),
@@ -1168,7 +1073,7 @@ class TempMailApp:
 
         self.txt_log = tk.Text(
             log_wrap,
-            height=5,
+            height=6,
             bg=PALETTE["bg_dark"],
             fg=PALETTE["text_muted"],
             font=("Consolas", 8),
@@ -1177,7 +1082,8 @@ class TempMailApp:
             state=tk.DISABLED,
         )
         self.txt_log.pack(fill=tk.X, padx=6, pady=6)
-        self._log(f"[i] Versiya aktivdir: v{self._read_version()}")
+        for line in self.startup_logs:
+            self._log(line)
 
     def _log(self, msg: str) -> None:
         def _write():
@@ -1455,9 +1361,9 @@ class TempMailApp:
                 self._log(f"[*] Kod kopyalandı: {code}")
 
 
-def run_app() -> None:
+def run_app(active_version: str = BUNDLED_VERSION, startup_logs: Optional[List[str]] = None) -> None:
     root = tk.Tk()
-    TempMailApp(root)
+    TempMailApp(root, active_version=active_version, startup_logs=startup_logs)
     root.mainloop()
 
 
@@ -1487,7 +1393,7 @@ from urllib.parse import quote
 CONFIG_FILE = "sync_config.json"
 IGNORED_DIRS = {".git", "__pycache__", "dist", "build", ".venv", "venv", "env", ".update_tmp", ".update_backup"}
 IGNORED_FILES = {".env", "mails.json", "mails.json.tmp", "sync_config.json"}
-IGNORED_EXTS = {".pyc", ".pyo", ".pyd", ".log", ".tmp", ".swp", ".spec", ".key", ".pem"}
+IGNORED_EXTS = {".pyc", ".pyo", ".pyd", ".log", ".tmp", ".swp", ".spec", ".key", ".pem", ".old", ".new"}
 
 
 def run_git(args: List[str], cwd: str) -> Tuple[int, str, str]:
@@ -1693,7 +1599,7 @@ if __name__ == "__main__":
     "push_dev.bat": (
         "@echo off\r\n"
         "cd /d \"%~dp0\"\r\n"
-        "echo [*] Manifest yenilenir...\r\n"
+        "echo [*] Manifest ve release EXE yenilenir...\r\n"
         "python build_manifest.py\r\n"
         "if errorlevel 1 (\r\n"
         "    echo [XETA] build_manifest.py xeta verdi, push dayandirildi.\r\n"
@@ -1726,7 +1632,7 @@ def read_version_txt() -> str:
                     return val
         except Exception:
             pass
-    return "3.1.9"
+    return "3.2.0"
 
 
 def sync_env_file(version: str) -> None:
@@ -1768,7 +1674,7 @@ def sync_env_file(version: str) -> None:
 
     with open(env_path, "w", encoding="utf-8") as f:
         f.writelines(new_lines)
-    print("[+] Yeniləndi: .env (webhook silindi, versiya sinxronlaşdırıldı)")
+    print("[+] Yeniləndi: .env (versiya sinxronlaşdırıldı)")
 
 
 def ensure_initial_files_without_overwrite() -> None:

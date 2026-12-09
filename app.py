@@ -1,7 +1,5 @@
 import datetime
-import os
 import re
-import sys
 import threading
 import time
 import tkinter as tk
@@ -13,6 +11,8 @@ from core.models import EmailMessage, TempAccount
 from core.storage import AccountStorage
 from providers.mail_tm import MailTmProvider
 
+
+BUNDLED_VERSION = "3.2.0"
 
 PALETTE = {
     "bg_dark": "#0d0b14",
@@ -33,8 +33,10 @@ PALETTE = {
 
 
 class TempMailApp:
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, active_version: str = BUNDLED_VERSION, startup_logs: Optional[List[str]] = None):
         self.root = root
+        self.active_version = active_version
+        self.startup_logs = startup_logs or []
         self.root.title("Temp Mail Pro")
         self.root.geometry("1120x700")
         self.root.minsize(920, 560)
@@ -79,35 +81,15 @@ class TempMailApp:
         except Exception:
             pass
 
-    def _read_version(self) -> str:
-        exe_dir = os.path.dirname(
-            os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)
-        )
-        candidates = [
-            os.path.join(exe_dir, "version.txt"),
-            os.path.join(os.getcwd(), "version.txt"),
-        ]
-        for ver_path in candidates:
-            if os.path.exists(ver_path):
-                try:
-                    with open(ver_path, "r", encoding="utf-8") as f:
-                        val = f.read().strip()
-                        if val:
-                            return val
-                except Exception:
-                    pass
-        return "3.1.9"
-
     def _build_ui(self) -> None:
         top_bar = tk.Frame(self.root, bg=PALETTE["bg_panel"], height=44)
         top_bar.pack(fill=tk.X)
         top_bar.pack_propagate(False)
 
-        ver = self._read_version()
         now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
         tk.Label(
             top_bar,
-            text=f"TEMP MAIL PRO  |  v{ver}  |  {now}",
+            text=f"TEMP MAIL PRO  |  v{self.active_version}  |  {now}",
             bg=PALETTE["bg_panel"],
             fg=PALETTE["text_main"],
             font=("Segoe UI", 9, "bold"),
@@ -348,7 +330,7 @@ class TempMailApp:
 
         self.txt_log = tk.Text(
             log_wrap,
-            height=5,
+            height=6,
             bg=PALETTE["bg_dark"],
             fg=PALETTE["text_muted"],
             font=("Consolas", 8),
@@ -357,7 +339,8 @@ class TempMailApp:
             state=tk.DISABLED,
         )
         self.txt_log.pack(fill=tk.X, padx=6, pady=6)
-        self._log(f"[i] Versiya aktivdir: v{self._read_version()}")
+        for line in self.startup_logs:
+            self._log(line)
 
     def _log(self, msg: str) -> None:
         def _write():
@@ -635,9 +618,9 @@ class TempMailApp:
                 self._log(f"[*] Kod kopyalandı: {code}")
 
 
-def run_app() -> None:
+def run_app(active_version: str = BUNDLED_VERSION, startup_logs: Optional[List[str]] = None) -> None:
     root = tk.Tk()
-    TempMailApp(root)
+    TempMailApp(root, active_version=active_version, startup_logs=startup_logs)
     root.mainloop()
 
 

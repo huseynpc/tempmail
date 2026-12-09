@@ -12,3 +12,5 @@ mails.json.tmp
 daemon_log.txt
 silent_log.txt
 *.log
+.update_tmp/
+.update_backup/

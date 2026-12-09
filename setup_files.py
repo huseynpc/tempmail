@@ -553,6 +553,7 @@ import requests
 DEFAULT_REPO = "huseynpc/tempmail"
 DEFAULT_BRANCH = "development"
 RAW_BASE = "https://raw.githubusercontent.com"
+API_BASE = "https://api.github.com"
 USER_AGENT = "TempMailLauncher/4.0"
 
 REMOTE_MANIFEST = "version.json"
@@ -680,14 +681,16 @@ def _safe_rel(rel: str) -> bool:
     return all(p not in ("", ".", "..") for p in rel.split("/"))
 
 
-def _http_get(url: str, log: Log, timeout: int = 12) -> Optional[requests.Response]:
+def _http_get(url: str, log: Log, timeout: int = 12, extra: Optional[dict] = None) -> Optional[requests.Response]:
     try:
         verify = certifi.where()
         if not verify or not os.path.exists(verify):
             verify = True
+        headers = {"User-Agent": USER_AGENT, "Cache-Control": "no-cache"}
+        headers.update(extra or {})
         return requests.get(
             url,
-            headers={"User-Agent": USER_AGENT, "Cache-Control": "no-cache"},
+            headers=headers,
             timeout=timeout,
             verify=verify,
         )
@@ -712,22 +715,60 @@ def _validate_manifest(data) -> Optional[dict]:
     return {"version": str(data.get("version", "")).strip()[:32], "files": clean}
 
 
+def _sources(repo: str, branch: str, rel: str, api_first: bool):
+    """(ad, url, header) siyahısı. raw.githubusercontent CDN-i 5 dəq keşləyir və query-string-i
+    nəzərə almır, ona görə təzə məlumat üçün GitHub API-ni (keşsiz) də istifadə edirik."""
+    b = quote(branch, safe="/")
+    raw = ("raw", f"{RAW_BASE}/{repo}/{b}/{quote(rel)}", {})
+    api = ("api", f"{API_BASE}/repos/{repo}/contents/{quote(rel)}?ref={b}",
+           {"Accept": "application/vnd.github.raw+json"})
+    return [api, raw] if api_first else [raw, api]
+
+
+def _why_invalid(data) -> str:
+    if not isinstance(data, dict):
+        return "JSON obyekt deyil"
+    files = data.get("files")
+    if not isinstance(files, dict) or not files:
+        return "'files' bölməsi yoxdur"
+    if any(isinstance(v, dict) for v in files.values()):
+        return "KÖHNƏ formatdadır (hash əvəzinə size var) - GitHub keşi və ya köhnə push"
+    if len(files) > MAX_FILES:
+        return f"çox fayl var ({len(files)} > {MAX_FILES}) - layihədə artıq qovluq (venv?) ola bilər"
+    for rel, digest in files.items():
+        if not (isinstance(digest, str) and HEX64.match(digest)):
+            return f"'{rel}' üçün hash düzgün deyil"
+        if not _safe_rel(rel):
+            return f"təhlükəli/yanlış fayl yolu: {rel!r}"
+    if "app.py" not in files:
+        return "app.py siyahıda yoxdur"
+    return "naməlum səbəb"
+
+
 def fetch_manifest(repo: str, branch: str, log: Log) -> Optional[dict]:
-    url = f"{RAW_BASE}/{repo}/{quote(branch, safe='/')}/{REMOTE_MANIFEST}?_cb={os.urandom(4).hex()}"
-    res = _http_get(url, log)
-    if res is None:
-        return None
-    if res.status_code != 200:
-        hint = " (repo private ola bilər və ya version.json push edilməyib)" if res.status_code == 404 else ""
-        log.add(f"[!] version.json oxunmadı: HTTP {res.status_code}{hint}")
-        return None
-    try:
-        manifest = _validate_manifest(json.loads(res.content.decode("utf-8-sig")))
-    except Exception:
-        manifest = None
-    if manifest is None:
-        log.add("[!] version.json formatı yanlışdır.")
-    return manifest
+    for name, url, extra in _sources(repo, branch, REMOTE_MANIFEST, api_first=True):
+        res = _http_get(url, log, extra=extra)
+        if res is None:
+            continue
+        if res.status_code != 200:
+            hint = ""
+            if res.status_code == 403:
+                hint = " (GitHub API limiti)"
+            elif res.status_code == 404:
+                hint = " (repo/branch tapılmadı, private ola bilər və ya version.json push edilməyib)"
+            log.add(f"[!] version.json oxunmadı [{name}]: HTTP {res.status_code}{hint}")
+            continue
+        try:
+            data = json.loads(res.content.decode("utf-8-sig"))
+        except Exception:
+            preview = res.content[:60].decode("utf-8", "replace").replace("\n", " ")
+            log.add(f"[!] version.json [{name}] JSON deyil. Gələn cavab: {preview!r}")
+            continue
+        manifest = _validate_manifest(data)
+        if manifest is not None:
+            return manifest
+        log.add(f"[!] version.json [{name}] yanlışdır: {_why_invalid(data)}")
+    return None
 
 
 def _read_installed(code_dir: str) -> dict:
@@ -778,19 +819,22 @@ def _stage_update(code_dir: str, manifest: dict, installed: dict, repo: str, bra
                 with open(dest, "rb") as f:
                     if _sha256(rel, f.read()) == want:
                         continue
-            url = f"{RAW_BASE}/{repo}/{quote(branch, safe='/')}/{quote(rel)}?_cb={os.urandom(4).hex()}"
-            res = _http_get(url, log, timeout=20)
-            if res is None or res.status_code != 200:
-                log.add(f"[!] Fayl endirilmədi: {rel} (HTTP {res.status_code if res is not None else '-'})")
-                shutil.rmtree(staging, ignore_errors=True)
-                return None
-            data = res.content
-            if len(data) > MAX_FILE_BYTES:
-                log.add(f"[!] Fayl çox böyükdür: {rel}")
-                shutil.rmtree(staging, ignore_errors=True)
-                return None
-            if _sha256(rel, data) != want:
-                log.add(f"[!] Hash uyğun gəlmir: {rel} (GitHub keşi ola bilər, növbəti açılışda təkrar yoxlanacaq).")
+            data = None
+            for name, url, extra in _sources(repo, branch, rel, api_first=False):
+                res = _http_get(url, log, timeout=20, extra=extra)
+                if res is None or res.status_code != 200:
+                    log.add(f"[!] {rel} [{name}]: HTTP {res.status_code if res is not None else '-'}")
+                    continue
+                if len(res.content) > MAX_FILE_BYTES:
+                    log.add(f"[!] Fayl çox böyükdür: {rel}")
+                    continue
+                if _sha256(rel, res.content) != want:
+                    log.add(f"[!] {rel} [{name}]: hash uyğun gəlmir (köhnə keş ola bilər).")
+                    continue
+                data = res.content
+                break
+            if data is None:
+                log.add(f"[!] Fayl düzgün endirilə bilmədi: {rel}. Yeniləmə ləğv edildi, növbəti açılışda təkrar yoxlanılacaq.")
                 shutil.rmtree(staging, ignore_errors=True)
                 return None
             os.makedirs(os.path.dirname(dest), exist_ok=True)

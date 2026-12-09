@@ -10,7 +10,7 @@ import requests
 
 DEFAULT_REPO = "huseynpc/tempmail"
 DEFAULT_BRANCH = "development"
-BUNDLED_VERSION = "3.2.0"
+BUNDLED_VERSION = "3.2.7"
 EXE_REMOTE_PATH = "release/TempMailLauncher.exe"
 
 

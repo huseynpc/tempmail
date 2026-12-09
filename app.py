@@ -12,7 +12,7 @@ from core.storage import AccountStorage
 from providers.mail_tm import MailTmProvider
 
 
-BUNDLED_VERSION = "3.2.0"
+BUNDLED_VERSION = "3.2.7"
 
 PALETTE = {
     "bg_dark": "#0d0b14",

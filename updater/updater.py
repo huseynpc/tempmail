@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import traceback
 from typing import Optional
 import requests
 
@@ -20,6 +21,14 @@ def _resolve_work_dir(base_dir: Optional[str] = None) -> str:
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
     return os.path.abspath(os.getcwd())
+
+
+def _write_err_log(work_dir: str, msg: str) -> None:
+    try:
+        with open(os.path.join(work_dir, "update_error.log"), "w", encoding="utf-8") as f:
+            f.write(msg + "\n")
+    except Exception:
+        pass
 
 
 def _read_local_version(work_dir: str) -> str:
@@ -116,35 +125,44 @@ def _get_verify_arg() -> bool | str:
     return True
 
 
-def _fetch_github_content_bytes(repo: str, branch: str, rel_path: str) -> Optional[bytes]:
+def _fetch_github_content_bytes(repo: str, branch: str, rel_path: str, work_dir: str) -> Optional[bytes]:
     verify_arg = _get_verify_arg()
     api_url = f"https://api.github.com/repos/{repo}/contents/{rel_path}"
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "TempMailUpdater",
     }
-    res = requests.get(api_url, params={"ref": branch}, headers=headers, timeout=10, verify=verify_arg)
-    if res.status_code == 200:
-        data = res.json()
-        if isinstance(data, dict) and data.get("encoding") == "base64" and data.get("content"):
-            clean_b64 = str(data["content"]).replace("\n", "").replace("\r", "")
-            return base64.b64decode(clean_b64)
-        dl_url = data.get("download_url") if isinstance(data, dict) else None
-        if dl_url:
-            sep = "&" if "?" in dl_url else "?"
-            raw_res = requests.get(
-                f"{dl_url}{sep}_cb=1",
-                headers={"User-Agent": "TempMailUpdater"},
-                timeout=12,
-                verify=verify_arg,
-            )
-            if raw_res.status_code == 200:
-                return raw_res.content
+    try:
+        res = requests.get(api_url, params={"ref": branch}, headers=headers, timeout=10, verify=verify_arg)
+        if res.status_code == 200:
+            data = res.json()
+            if isinstance(data, dict) and data.get("encoding") == "base64" and data.get("content"):
+                clean_b64 = str(data["content"]).replace("\n", "").replace("\r", "")
+                return base64.b64decode(clean_b64)
+            dl_url = data.get("download_url") if isinstance(data, dict) else None
+            if dl_url:
+                sep = "&" if "?" in dl_url else "?"
+                raw_res = requests.get(
+                    f"{dl_url}{sep}_cb=1",
+                    headers={"User-Agent": "TempMailUpdater"},
+                    timeout=12,
+                    verify=verify_arg,
+                )
+                if raw_res.status_code == 200:
+                    return raw_res.content
+        else:
+            _write_err_log(work_dir, f"API status {res.status_code} for {rel_path}: {res.text[:250]}")
+    except Exception as exc:
+        _write_err_log(work_dir, f"API exception for {rel_path}: {exc!r}")
 
     raw_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{rel_path}"
-    fb_res = requests.get(raw_url, headers={"User-Agent": "TempMailUpdater"}, timeout=10, verify=verify_arg)
-    if fb_res.status_code == 200:
-        return fb_res.content
+    try:
+        fb_res = requests.get(raw_url, headers={"User-Agent": "TempMailUpdater"}, timeout=10, verify=verify_arg)
+        if fb_res.status_code == 200:
+            return fb_res.content
+        _write_err_log(work_dir, f"RAW status {fb_res.status_code} for {rel_path}")
+    except Exception as exc:
+        _write_err_log(work_dir, f"RAW exception for {rel_path}: {exc!r}")
     return None
 
 
@@ -154,12 +172,12 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
     local_ver = _read_local_version(work_dir)
 
     try:
-        manifest_bytes = _fetch_github_content_bytes(repo, branch, "version.json")
+        manifest_bytes = _fetch_github_content_bytes(repo, branch, "version.json", work_dir)
         if not manifest_bytes:
-            ver_bytes = _fetch_github_content_bytes(repo, branch, "version.txt")
+            ver_bytes = _fetch_github_content_bytes(repo, branch, "version.txt", work_dir)
             if ver_bytes:
                 remote_ver = ver_bytes.decode("utf-8", errors="replace").strip()
-                if remote_ver and remote_ver != local_ver:
+                if remote_ver:
                     _write_local_version(work_dir, remote_ver)
             return False
 
@@ -167,7 +185,11 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
         remote_version = str(manifest.get("version", "")).strip()
         files_map = manifest.get("files") or {}
         if not remote_version or not isinstance(files_map, dict):
+            _write_err_log(work_dir, "Invalid version.json structure")
             return False
+
+        if not local_ver:
+            _write_local_version(work_dir, remote_version)
 
         tmp_dir = os.path.join(work_dir, ".update_tmp")
         backup_dir = os.path.join(work_dir, ".update_backup")
@@ -188,7 +210,7 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
             if os.path.isfile(local_target) and sha256_file(local_target).lower() == expected_hash:
                 continue
 
-            content_bytes = _fetch_github_content_bytes(repo, branch, safe_rel)
+            content_bytes = _fetch_github_content_bytes(repo, branch, safe_rel, work_dir)
             if not content_bytes:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
                 return False
@@ -199,6 +221,7 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
                 f.write(content_bytes)
 
             if sha256_file(tmp_file).lower() != expected_hash:
+                _write_err_log(work_dir, f"Hash mismatch for {safe_rel}")
                 shutil.rmtree(tmp_dir, ignore_errors=True)
                 return False
 
@@ -218,6 +241,7 @@ def check_and_apply_updates(base_dir: Optional[str] = None) -> bool:
             _write_local_version(work_dir, remote_version)
         return False
     except Exception:
+        _write_err_log(work_dir, traceback.format_exc())
         return False
 
 

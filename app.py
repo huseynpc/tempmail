@@ -93,7 +93,7 @@ class TempMailApp:
                             return val
                 except Exception:
                     pass
-        return "3.1.4"
+        return "3.1.6"
 
     def _build_ui(self) -> None:
         top_bar = tk.Frame(self.root, bg=PALETTE["bg_panel"], height=44)

@@ -19,12 +19,12 @@ PALETTE = {
     "bg_panel": "#151221",
     "bg_card": "#1d182e",
     "bg_hover": "#282140",
-    "accent": "#7c3aed",
-    "accent_hover": "#6d28d9",
-    "accent_soft": "#2e1f5e",
+    "accent": "#123456",
+    "accent_hover": "#123456",
+    "accent_soft": "#123456",
     "text_main": "#f3f0ff",
     "text_muted": "#9b93b8",
-    "code_fg": "#c084fc",
+    "code_fg": "#123456",
     "ok_fg": "#34d399",
     "warn_fg": "#fbbf24",
     "err_fg": "#f87171",
@@ -597,7 +597,7 @@ class TempMailApp:
             url = match.group(0)
             tag = f"url_{match.start()}"
             self.txt_reader.tag_add(tag, idx_start, idx_end)
-            self.txt_reader.tag_config(tag, foreground="#a78bfa", underline=True)
+            self.txt_reader.tag_config(tag, foreground="#123456", underline=True)
             self.txt_reader.tag_bind(tag, "<Button-1>", lambda _e, target=url: webbrowser.open(target))
 
     def copy_email(self) -> None:

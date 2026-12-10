@@ -14,7 +14,7 @@
     "updater/__init__.py": "250385bea804ae336ab57dbb4393b3ede83e23658d34ce075815e8e70058cd03",
     "updater/manifest.py": "12c9c97cfed83889f355c8ea42eecd5740a83f26e6fd4991592f8027fff9deb4",
     "updater/updater.py": "3d562b271a226fcdace040d7de4a6be319df46bba2a7227a08bcc25a8eef99e3",
-    "version.txt": "184a22021ef4187c4c70cf5288f97713892e23039a84a381697fb8fcd359ba3a"
+    "version.txt": "a6311009c6c322ca8ac2e620cff5204f0c3af23115d403293a0cb5be36796688"
   },
-  "version": "3.2.9"
+  "version": "0.1"
 }

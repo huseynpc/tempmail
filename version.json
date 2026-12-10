@@ -6,6 +6,7 @@
     "core/models.py": "4e872d23c36bdf44701d0a3a9becbef6b73e72e868fa22e619e18c6c8da5d001",
     "core/otp_extractor.py": "11d93b52e36ee5a8136628a5ad3d97f59811cba92d3f6eed06603a849b5e1018",
     "core/storage.py": "149991b73ec9dd1d6d76ccc887823bd1758d26ca01b3a9208e772c30c7860b36",
+    "launcher — копия.py": "8872c459a22fc04b64786ff1974108a57ade04f860cc9bc2f098d12ff2bd3c53",
     "main.py": "e1669b42ee91e6ed096c016ddfffc2cbbf0345e16a8727d8503876a53b5e51d9",
     "providers/__init__.py": "2031cb426f7300249fdcc34a591fedb49b6a04f2f07d5eb7864f8e3e51b55cbf",
     "providers/base_provider.py": "bf7f7a654baa4894dfb1d55d4e0b3c10c3cf84963da7761e390c0f0b62d4b6eb",
@@ -14,7 +15,7 @@
     "updater/__init__.py": "250385bea804ae336ab57dbb4393b3ede83e23658d34ce075815e8e70058cd03",
     "updater/manifest.py": "12c9c97cfed83889f355c8ea42eecd5740a83f26e6fd4991592f8027fff9deb4",
     "updater/updater.py": "3d562b271a226fcdace040d7de4a6be319df46bba2a7227a08bcc25a8eef99e3",
-    "version.txt": "a6311009c6c322ca8ac2e620cff5204f0c3af23115d403293a0cb5be36796688"
+    "version.txt": "80447316529fc62014fbaa047fb67c51ac30e32830cda370405349d8d66d196c"
   },
-  "version": "0.1"
+  "version": "0.1.1"
 }
